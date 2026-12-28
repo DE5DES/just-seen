@@ -682,3 +682,39 @@ test "update check failure is silent on auto and shows subtle hint on manual" {
     t_man.wait(2050.0)
     assert t_man.app.state.update_hint == ""
 }
+
+test "update download prefers direct apkUrl and falls back to releaseUrl" {
+    let next_code = APP_VERSION_CODE + 10
+    let t_apk = native.Test.open<State, Msg>(State {
+        movies_loaded: true
+        config_loaded: true
+        update_has_new: true
+        update_modal_open: true
+        update_info: UpdateInfo {
+            versionCode: next_code
+            versionName: "2027.01.01-0800Z"
+            apkUrl: "https://github.com/DE5DES/just-seen/releases/download/v2027.01.01-0800Z/JustSeen-2027.01.01-0800Z-arm64-v8a.apk"
+            releaseUrl: "https://github.com/DE5DES/just-seen/releases/tag/v2027.01.01-0800Z"
+        }
+    }, draw, on)
+    t_apk.tap("root/upd_modal/upd_card/upd_acts/btn_upd_dl")
+    assert t_apk.app.state.update_modal_open == false
+    assert t_apk.app.state.pending_open_url == "https://github.com/DE5DES/just-seen/releases/download/v2027.01.01-0800Z/JustSeen-2027.01.01-0800Z-arm64-v8a.apk"
+    t_apk.reply("movieHost", 200, "ok")
+    assert t_apk.app.state.pending_open_url == ""
+
+    let t_rel = native.Test.open<State, Msg>(State {
+        movies_loaded: true
+        config_loaded: true
+        update_has_new: true
+        update_modal_open: true
+        update_info: UpdateInfo {
+            versionCode: next_code
+            versionName: "2027.01.01-0800Z"
+            apkUrl: ""
+            releaseUrl: "https://github.com/DE5DES/just-seen/releases/tag/v2027.01.01-0800Z"
+        }
+    }, draw, on)
+    t_rel.tap("root/upd_modal/upd_card/upd_acts/btn_upd_dl")
+    assert t_rel.app.state.pending_open_url == "https://github.com/DE5DES/just-seen/releases/tag/v2027.01.01-0800Z"
+}

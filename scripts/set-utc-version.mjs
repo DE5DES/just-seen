@@ -57,4 +57,16 @@ fs.writeFileSync(
   'utf8'
 )
 
+// 4. Sync android/app/build.gradle if present (so direct Gradle builds stay in sync without prebuild)
+const gradlePath = path.join(appRoot, 'android', 'app', 'build.gradle')
+if (fs.existsSync(gradlePath)) {
+  const gradle = fs.readFileSync(gradlePath, 'utf8')
+  const updated = gradle
+    .replace(/(\bversionCode\s+)\d+/, `$1${versionCode}`)
+    .replace(/(\bversionName\s+)"[^"]*"/, `$1"${versionName}"`)
+  if (updated !== gradle) {
+    fs.writeFileSync(gradlePath, updated, 'utf8')
+  }
+}
+
 console.log(JSON.stringify({ versionName, versionCode, npmVersion }, null, 2))

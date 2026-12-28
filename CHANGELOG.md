@@ -3,6 +3,15 @@
 All notable changes to **Just Seen** are documented in this file.  
 This project uses UTC Calendar Versioning (`YYYY.MM.DD-HHMMZ`).
 
+## [2026.12.28-2000Z]
+
+### Added
+- **Zero-Clutter In-App Update Check**: Silently checks GitHub Releases at most once every 24 hours via a rate-limit-free `HEAD /releases/latest` redirect (with optional release notes enrichment and zero extra settings toggles). When a newer version is available, a subtle cinema-red dot appears on the Home Settings icon; tapping the version row in Settings opens release details with one-tap browser APK download (`apkUrl` first, falling back to the release page) or version ignore, and tapping the version row anytime triggers a manual check.
+- **Obtainium Support**: Documented direct GitHub Releases tracking via Obtainium in `README.md`.
+
+### Fixed
+- **Gradle Version Sync**: Updated `scripts/set-utc-version.mjs` to keep `android/app/build.gradle` `versionCode` and `versionName` synchronized with `app.json` and `src/version.blood` during direct Gradle release builds.
+
 ## [2026.12.28-1710Z]
 
 ### Changed

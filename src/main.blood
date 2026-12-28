@@ -1591,10 +1591,10 @@ pub fn on(mut s: State, move msg: Msg, mut cmds: native.Cmds<Msg>) {
             s.update_modal_open = false
         }
         .OpenUpdateDownload => {
-            let target = if s.update_info.releaseUrl.trim().len() > 0 {
-                s.update_info.releaseUrl.trim().clone()
-            } else {
+            let target = if s.update_info.apkUrl.trim().len() > 0 {
                 s.update_info.apkUrl.trim().clone()
+            } else {
+                s.update_info.releaseUrl.trim().clone()
             }
             if target.len() > 0 {
                 s.pending_open_url = move target
@@ -2052,7 +2052,7 @@ priv fn draw_home(s: State, mut v: native.View<Msg>) {
                             width: 6.0
                             height: 6.0
                             radius: 3.0
-                            background: INK_PRIMARY
+                            background: ACCENT_RED
                         }) { v => }
                     }
                 }

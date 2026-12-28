@@ -35,7 +35,7 @@
 
 ### 自动更新 / Obtainium
 
-- **应用内静默检查**：Just Seen 启动后会静默检查最新版本（优先 `gh-pages` 的 `latest.json` 与 `cdn.jsdelivr.net`，均不可用时自动回退至 GitHub Releases API；每 24 小时最多检查一次，离线或失败零打扰）。检测到新版本时，仅在首页右上角设置图标显示极简圆点，可在「设置」底部点击版本号行查看更新说明、跳转浏览器下载或忽略当前版本；平时点击版本号行也可随时手动检查更新。
+- **应用内静默检查**：Just Seen 启动后会静默检查 GitHub Releases 最新版本（优先通过 `releases/latest` 跳转零限流识别，并按需补充更新说明，每 24 小时最多检查一次；离线或失败零打扰，不弹窗、不加多余开关）。检测到新版本时，仅在首页右上角设置图标亮一个极小红点；点进「设置」点击底部版本号行可查看说明、直接拉起系统浏览器下载最新 APK 或忽略当前版本，平时点击版本号行也可随时手动检查更新。
 - **使用 Obtainium 自动追踪（零侵入）**：如果你已安装 [Obtainium](https://github.com/ImranR98/Obtainium)，可直接添加本仓库地址 `https://github.com/DE5DES/just-seen`（自动识别 GitHub Releases 内的 `arm64-v8a` APK），无需额外权限即可接收新版本推送与一键更新。
 
 ---
