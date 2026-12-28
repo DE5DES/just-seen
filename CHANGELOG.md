@@ -3,6 +3,12 @@
 All notable changes to **Just Seen** are documented in this file.  
 This project uses UTC Calendar Versioning (`YYYY.MM.DD-HHMMZ`).
 
+## [2026.12.28-1710Z]
+
+### Changed
+- **Ultra-Minimalist App Icon & Splash Refresh**: Replaced the app icon suite with the cleaner, playful **"Popcorn Brain"** skull emblem (pure black background, crisp white silhouette, single cinema-red cut rim, zero background clutter).
+- **Android Adaptive, Monochrome & Seamless Dark Splash**: Regenerated transparent-background adaptive foreground (`android-icon-foreground.png`), Android 13+ Material You themed monochrome icon (`android-icon-monochrome.png`), and seamless dark splash artwork (`splash-icon-dark.png`) without a dark bounding box.
+
 ## [2026.12.28-1656Z]
 
 ### Added
