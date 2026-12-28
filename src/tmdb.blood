@@ -1,0 +1,280 @@
+namespace app
+
+pub fn lang_code(idx: u64) -> str {
+    if idx == 0 { "zh-CN" } else if idx == 1 { "zh-TW" } else { "en-US" }
+}
+
+pub fn option_str(opt: Option<str>) -> str {
+    match opt {
+        .Some(v) => v.clone()
+        .None => ""
+    }
+}
+
+pub fn option_i64(opt: Option<i64>) -> i64 {
+    match opt {
+        .Some(v) => v
+        .None => 0
+    }
+}
+
+pub fn item_title(item: TmdbMultiItem) -> str {
+    if item.media_type == "tv" {
+        if item.name.len() > 0 { item.name.clone() } else { item.original_name.clone() }
+    } else {
+        if item.title.len() > 0 { item.title.clone() } else { item.original_title.clone() }
+    }
+}
+
+pub fn item_original_title(item: TmdbMultiItem) -> str {
+    if item.media_type == "tv" { item.original_name.clone() } else { item.original_title.clone() }
+}
+
+pub fn item_release_date(item: TmdbMultiItem) -> str {
+    if item.media_type == "tv" { item.first_air_date.clone() } else { item.release_date.clone() }
+}
+
+pub fn media_label(media_type: str) -> str {
+    if media_type == "tv" { "剧集" } else { "电影" }
+}
+
+pub fn entry_key(media_type: str, tmdb_id: i64) -> str {
+    "${media_type}_$tmdb_id"
+}
+
+pub fn url_encode(raw: str) -> str {
+    let out = std.bytes.Bytes.new()
+    for i in 0..raw.len() {
+        let b = raw.byte(i)
+        let safe = (b >= 'a' && b <= 'z') || (b >= 'A' && b <= 'Z') || (b >= '0' && b <= '9') || b == '-' || b == '_' || b == '.' || b == '~'
+        if safe {
+            out.push_byte(b)
+        } else {
+            out.push_byte('%')
+            out.push_byte(hex_upper(b >> 4))
+            out.push_byte(hex_upper(b & 15))
+        }
+    }
+    out.into_str_lossy()
+}
+
+priv fn hex_upper(n: u8) -> u8 { if n < 10 { '0' + n } else { 'A' + (n - 10) } }
+
+// Split trailing 4-digit year from query, e.g. "沙丘 2021" -> ("沙丘", "2021")
+pub fn split_query_year(raw: str) -> (str, str) {
+    let trimmed = raw.trim()
+    if trimmed.len() < 6 { return (trimmed.clone(), "") }
+    let n = trimmed.len()
+    let sep = trimmed.byte(n - 5)
+    if sep != ' ' { return (trimmed.clone(), "") }
+    let y0 = trimmed.byte(n - 4)
+    let y1 = trimmed.byte(n - 3)
+    let y2 = trimmed.byte(n - 2)
+    let y3 = trimmed.byte(n - 1)
+    let is_year = (y0 == '1' || y0 == '2')
+        && (y1 >= '0' && y1 <= '9')
+        && (y2 >= '0' && y2 <= '9')
+        && (y3 >= '0' && y3 <= '9')
+    if !is_year { return (trimmed.clone(), "") }
+    let title_part = trimmed[0..(n - 5)].trim().clone()
+    let year_part = trimmed[(n - 4)..n].clone()
+    if title_part.len() == 0 { (trimmed.clone(), "") } else { (title_part, year_part) }
+}
+
+pub fn tmdb_base_url(proxy_host: str) -> str {
+    let h = proxy_host.trim()
+    if h.len() == 0 {
+        "https://api.themoviedb.org"
+    } else if h.starts_with("http://") || h.starts_with("https://") {
+        if h.ends_with("/") { h[0..(h.len() - 1)].clone() } else { h.clone() }
+    } else {
+        "https://$h"
+    }
+}
+
+pub fn build_tmdb_request(api_key: str, proxy_host: str, path_and_query: str) -> native.Request {
+    let base = tmdb_base_url(proxy_host)
+    let key = api_key.trim()
+    let is_bearer = key.len() > 40
+    let sep = if path_and_query.contains("?") { "&" } else { "?" }
+    let url = if is_bearer {
+        "$base$path_and_query"
+    } else {
+        "$base$path_and_query${sep}api_key=$key"
+    }
+    let headers: Vec<(str, str)> = if is_bearer {
+        [("Authorization", "Bearer $key"), ("Accept", "application/json")]
+    } else {
+        [("Accept", "application/json")]
+    }
+    native.Request { url, method: "GET", headers }
+}
+
+// Multi-search covers both movies and TV series
+pub fn build_search_request(s: State) -> native.Request {
+    let (q_text, _year) = split_query_year(s.search_query)
+    let q = url_encode(q_text)
+    let lang = lang_code(s.search_lang_idx)
+    build_tmdb_request(s.api_key, s.proxy_host, "/3/search/multi?query=$q&language=$lang&include_adult=false&page=1")
+}
+
+pub fn build_detail_request(s: State) -> native.Request {
+    let lang = lang_code(s.detail_lang_idx)
+    let endpoint = if s.detail_media_type == "tv" { "tv" } else { "movie" }
+    let extra = if s.detail_lang_idx == 0 {
+        "&append_to_response=credits,images"
+    } else {
+        ""
+    }
+    build_tmdb_request(s.api_key, s.proxy_host, "/3/$endpoint/${s.detail_tmdb_id}?language=$lang$extra")
+}
+
+pub fn build_images_request(s: State, media_type: str, tmdb_id: i64) -> native.Request {
+    let endpoint = if media_type == "tv" { "tv" } else { "movie" }
+    build_tmdb_request(s.api_key, s.proxy_host, "/3/$endpoint/$tmdb_id/images")
+}
+
+// Poster picker: prefer refined high-resolution posters in the work's original language.
+priv const LOWRES_PENALTY: f64 = 1.0
+
+priv fn norm_poster_lang(orig_lang: str) -> str {
+    let l = to_ascii_lower(orig_lang.trim())
+    if l == "cn" || l == "yue" || l == "zh-cn" || l == "zh-tw" || l == "zh-hk" { "zh" } else { l }
+}
+
+priv fn poster_quality_score(item: TmdbImageItem) -> f64 {
+    if item.width > 0 && item.width < 1000 {
+        return item.vote_average - LOWRES_PENALTY
+    }
+    item.vote_average
+}
+
+// Prefer highest-rated refined poster in the work's own original_language
+// (e.g. zh for Chinese films, ja for Japanese, ko for Korean, fr for French, en for English).
+// Falls back to best-rated en/zh/null poster only if no original-language poster exists.
+pub fn pick_best_poster(primary: Option<str>, images: Option<TmdbImages>, orig_lang: str) -> str {
+    let target = norm_poster_lang(orig_lang)
+    let orig_path = ""
+    let orig_score: f64 = -1000.0
+    let orig_has_votes = false
+
+    let fb_path = ""
+    let fb_score: f64 = -1000.0
+
+    match images {
+        .Some(imgs) => {
+            for item in imgs.posters {
+                if item.file_path.len() == 0 { continue }
+                let sc = poster_quality_score(item)
+                match item.iso_639_1 {
+                    .Some(raw_lang) => {
+                        let lang = norm_poster_lang(raw_lang)
+                        if target.len() > 0 && lang == target {
+                            if sc > orig_score {
+                                orig_score = sc
+                                orig_path = item.file_path.clone()
+                                orig_has_votes = item.vote_average > 0.0
+                            }
+                        }
+                        if (lang == "en" || lang == "zh") && sc > fb_score {
+                            fb_score = sc
+                            fb_path = item.file_path.clone()
+                        }
+                    }
+                    .None => {
+                        // Textless only enters fallback if well-voted (no bonus, no junk screenshots)
+                        if item.vote_count >= 5 && item.vote_average >= 4.0 && sc > fb_score {
+                            fb_score = sc
+                            fb_path = item.file_path.clone()
+                        }
+                    }
+                }
+            }
+        }
+        .None => {}
+    }
+
+    if orig_path.len() > 0 && (orig_has_votes || fb_score <= 0.0) {
+        return orig_path
+    }
+    if orig_path.len() > 0 && target == "zh" {
+        // Never fall back to English poster for a Chinese film when a Chinese poster exists
+        return orig_path
+    }
+    if fb_path.len() > 0 { return fb_path }
+    if orig_path.len() > 0 { return orig_path }
+    option_str(primary)
+}
+
+pub fn extract_director(credits: Option<TmdbCredits>, creators: Vec<TmdbCreator>) -> str {
+    if creators.len() > 0 && creators[0].name.len() > 0 {
+        return creators[0].name.clone()
+    }
+    match credits {
+        .Some(c) => {
+            for member in c.crew {
+                if member.job == "Director" && member.name.len() > 0 {
+                    return member.name.clone()
+                }
+            }
+            ""
+        }
+        .None => ""
+    }
+}
+
+pub fn extract_year(release_date: str) -> str {
+    if release_date.len() >= 4 { release_date[0..4].clone() } else { "" }
+}
+
+pub fn poster_remote_url(path: str) -> str {
+    if path.len() == 0 { "" } else { "https://image.tmdb.org/t/p/w500$path" }
+}
+
+pub fn poster_display_uri(m: MovieEntry) -> str {
+    if m.local_poster_uri.len() > 0 {
+        m.local_poster_uri.clone()
+    } else {
+        poster_remote_url(m.poster_path)
+    }
+}
+
+pub fn format_today(c: native.Clock) -> str {
+    let m = if c.month < 10 { "0${c.month}" } else { "${c.month}" }
+    let d = if c.day < 10 { "0${c.day}" } else { "${c.day}" }
+    "${c.year}-$m-$d"
+}
+
+pub fn to_ascii_lower(s: str) -> str {
+    let out = std.bytes.Bytes.new()
+    for i in 0..s.len() {
+        let b = s.byte(i)
+        if b >= 'A' && b <= 'Z' {
+            out.push_byte(b + 32)
+        } else {
+            out.push_byte(b)
+        }
+    }
+    out.into_str_lossy()
+}
+
+pub fn contains_ci(haystack: str, needle_lower: str) -> bool {
+    if needle_lower.len() == 0 { return true }
+    to_ascii_lower(haystack).contains(needle_lower)
+}
+
+pub fn join_tags(tags: Vec<str>) -> str {
+    let out = std.bytes.Bytes.new()
+    for i in 0..tags.len() {
+        if i > 0 { out.push_str(" / ") }
+        out.push_str(tags[i])
+    }
+    out.into_str_lossy()
+}
+
+pub fn vec_contains_str(list: Vec<str>, needle: str) -> bool {
+    for item in list {
+        if item == needle { return true }
+    }
+    false
+}

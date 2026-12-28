@@ -1,0 +1,186 @@
+namespace app
+
+test "split_query_year extracts trailing 4-digit year" {
+    let (q1, y1) = split_query_year("沙丘 2021")
+    assert q1 == "沙丘"
+    assert y1 == "2021"
+}
+
+test "pick_best_poster: original country/language first, refined quality" {
+    // Chinese film always picks refined zh poster, never English
+    let imgs_cn = TmdbImages {
+        posters: [
+            TmdbImageItem { file_path: "/cn_en.jpg", iso_639_1: .Some("en"), vote_average: 7.5, vote_count: 10, width: 2000 }
+            TmdbImageItem { file_path: "/cn_zh.jpg", iso_639_1: .Some("zh"), vote_average: 5.8, vote_count: 8, width: 2000 }
+            TmdbImageItem { file_path: "/cn_null.jpg", iso_639_1: .None, vote_average: 6.2, vote_count: 3, width: 2000 }
+        ]
+    }
+    assert pick_best_poster(.Some("/fallback.jpg"), .Some(imgs_cn.clone()), "zh") == "/cn_zh.jpg"
+    assert pick_best_poster(.Some("/fallback.jpg"), .Some(imgs_cn), "cn") == "/cn_zh.jpg"
+
+    // Japanese film picks original Japanese poster
+    let imgs_jp = TmdbImages {
+        posters: [
+            TmdbImageItem { file_path: "/jp_en.jpg", iso_639_1: .Some("en"), vote_average: 8.2, vote_count: 20, width: 2000 }
+            TmdbImageItem { file_path: "/jp_ja.jpg", iso_639_1: .Some("ja"), vote_average: 6.5, vote_count: 12, width: 2000 }
+        ]
+    }
+    assert pick_best_poster(.Some("/fallback.jpg"), .Some(imgs_jp), "ja") == "/jp_ja.jpg"
+
+    // English film picks highest-rated HD English poster (penalizing low-res <1000px)
+    let imgs_en = TmdbImages {
+        posters: [
+            TmdbImageItem { file_path: "/en_lowres.jpg", iso_639_1: .Some("en"), vote_average: 8.5, vote_count: 20, width: 600 }
+            TmdbImageItem { file_path: "/en_hd.jpg", iso_639_1: .Some("en"), vote_average: 8.2, vote_count: 15, width: 2000 }
+            TmdbImageItem { file_path: "/null_shot.jpg", iso_639_1: .None, vote_average: 0.0, vote_count: 0, width: 2000 }
+        ]
+    }
+    assert pick_best_poster(.Some("/fallback.jpg"), .Some(imgs_en), "en") == "/en_hd.jpg"
+}
+
+test "home list sorts by watch date with many entries" {
+    let movies: Vec<MovieEntry> = []
+    for i in 0..300 {
+        let d = 1 + (i * 7) % 28
+        let day = if d < 10 { "0$d" } else { "$d" }
+        let unk = i % 5 == 0
+        movies.push(MovieEntry {
+            tmdb_id: i.to_i64() + 1
+            title: "M$i"
+            watched_date: if unk { "" } else { "2026-0${1 + i % 9}-$day" }
+            date_unknown: unk
+            updated_at: i.to_i64()
+        })
+    }
+    let s = State { movies_loaded: true, config_loaded: true, movies }
+    let idx = visible_indices(s)
+    assert idx.len() == 300
+    for k in 1..idx.len() {
+        assert !movie_before(s.movies[idx[k]], s.movies[idx[k - 1]])
+    }
+    assert s.movies[idx[299]].date_unknown
+}
+
+test "tv series search, genre filter, local search by date and hardware back" {
+    let init = State { movies_loaded: true, config_loaded: true, api_key: "test_key_123" }
+    let t = native.Test.open<State, Msg>(init, draw, on)
+
+    // Unified search: open Search, search TV series via TMDB, and log a season label
+    t.tap("root/home_layer/home_top/bar/actions/btn_search")
+    t.type_text("root/sub_layer/search_top/s_row/q_input", "Breaking Bad")
+    t.tap("root/sub_layer/search_top/s_row/go")
+    t.reply("http", 200, "{\"results\":[{\"id\":999,\"media_type\":\"person\",\"name\":\"Bryan Cranston\"},{\"id\":1396,\"media_type\":\"tv\",\"original_language\":\"en\",\"name\":\"绝命毒师\",\"original_name\":\"Breaking Bad\",\"first_air_date\":\"2008-01-20\",\"overview\":\"化学老师\",\"poster_path\":\"/bb.jpg\",\"vote_average\":8.9}]}")
+    assert t.app.state.search_results.len() == 1
+    assert t.app.state.search_results[0].media_type == "tv"
+
+    // Search page automatically fetches images and selects original-language refined poster
+    t.reply("http", 200, "{\"posters\":[{\"file_path\":\"/bb_zh.jpg\",\"iso_639_1\":\"zh\",\"vote_average\":6.0,\"vote_count\":5,\"width\":1000},{\"file_path\":\"/bb_en.jpg\",\"iso_639_1\":\"en\",\"vote_average\":8.8,\"vote_count\":30,\"width\":2000}]}")
+    assert t.app.state.search_results[0].poster_path == .Some("/bb_en.jpg")
+
+    // Pick TV series -> fetch tv detail
+    t.tap("root/sub_layer/search_scroll/sr_tv_1396")
+    t.reply("http", 200, "{\"id\":1396,\"name\":\"绝命毒师\",\"original_name\":\"Breaking Bad\",\"first_air_date\":\"2008-01-20\",\"number_of_seasons\":5,\"number_of_episodes\":62,\"episode_run_time\":[47],\"overview\":\"化学老师制毒\",\"poster_path\":\"/bb.jpg\",\"vote_average\":8.9,\"genres\":[{\"id\":18,\"name\":\"剧情\"},{\"id\":80,\"name\":\"犯罪\"}],\"created_by\":[{\"name\":\"Vince Gilligan\"}],\"images\":{\"posters\":[{\"file_path\":\"/bb_textless.jpg\",\"iso_639_1\":null,\"vote_average\":8.8,\"vote_count\":30,\"width\":2000}]}}")
+
+    assert t.app.state.draft.movie.media_type == "tv"
+    assert t.app.state.draft.movie.seasons == 5
+    assert t.app.state.draft.movie.episodes == 62
+    assert t.app.state.draft.movie.director == "Vince Gilligan"
+
+    // Set season label + specific date and save
+    t.tap("root/sub_layer/ed_scroll/sec_season/season_chips/sc_1")
+    t.type_text("root/sub_layer/ed_scroll/sec_date/date_edit_row/date_in", "2026-05-10")
+    t.tap("root/sub_layer/ed_scroll/save")
+    assert t.app.state.movies.len() == 1
+    assert t.app.state.movies[0].logs[0].season_label == "第 1 季"
+
+    // Hardware back from Detail -> Home (Home stayed mounted underneath)
+    t.emit("movieHost", "hardwareBack", "back")
+    assert t.app.state.screen is .Home
+
+    // Tap brand title to scroll to top
+    t.tap("root/home_layer/home_top/bar/brand")
+    assert t.app.state.scrub_ratio == 0.0
+
+    // Filter by TV media (1st level) and genre sub-category (2nd level)
+    t.tap("root/home_layer/home_top/seg_wrap/media_seg/m_tv")
+    assert visible_movies(t.app.state).len() == 1
+    t.tap("root/home_layer/home_top/genre_strip/g_0")
+    assert visible_movies(t.app.state).len() == 1
+    t.tap("root/home_layer/home_top/seg_wrap/media_seg/m_movie")
+    assert visible_movies(t.app.state).len() == 0
+    t.tap("root/home_layer/home_top/seg_wrap/media_seg/m_all")
+
+    // Unified search instantly matches local library by date or season label
+    t.tap("root/home_layer/home_top/bar/actions/btn_search")
+    t.type_text("root/sub_layer/search_top/s_row/q_input", "2026-05")
+    assert local_search_indices(t.app.state).len() == 1
+    t.type_text("root/sub_layer/search_top/s_row/q_input", "第 1 季")
+    assert local_search_indices(t.app.state).len() == 1
+    t.type_text("root/sub_layer/search_top/s_row/q_input", "2024-01")
+    assert local_search_indices(t.app.state).len() == 0
+
+    // Hardware back from Search -> Home
+    t.emit("movieHost", "hardwareBack", "back")
+    assert t.app.state.screen is .Home
+}
+
+test "report computes monthly, yearly, all stats and triggers 9:16 export" {
+    let m1 = MovieEntry {
+        media_type: "movie"
+        tmdb_id: 1
+        title: "奥本海默"
+        year: "2023"
+        runtime: 180
+        director: "克里斯托弗·诺兰"
+        genres: ["剧情", "历史"]
+        tmdb_rating: 8.1
+        local_poster_uri: "file:///p1.jpg"
+        watched_date: "2026-12-20"
+        logs: [WatchLog { id: 1, watched_date: "2026-12-20" }]
+    }
+    let m2 = MovieEntry {
+        media_type: "tv"
+        tmdb_id: 2
+        title: "绝命毒师"
+        year: "2008"
+        runtime: 47
+        seasons: 5
+        episodes: 62
+        director: "文斯·吉利根"
+        genres: ["剧情", "犯罪"]
+        tmdb_rating: 8.9
+        local_poster_uri: "file:///p2.jpg"
+        watched_date: ""
+        date_unknown: true
+        logs: [WatchLog { id: 2, watched_date: "", date_unknown: true }]
+    }
+    let clk = native.Clock { year: 2026, month: 12, day: 28 }
+    let rep_all = compute_report([m1.clone(), m2.clone()], "all", clk)
+    assert rep_all.total_count == 2
+    assert rep_all.movie_count == 1
+    assert rep_all.tv_count == 1
+    assert rep_all.total_minutes == 180 + 62 * 47
+    assert rep_all.top_genres[0].label == "剧情"
+    assert rep_all.top_genres[0].count == 2
+
+    let rep_month = compute_report([m1, m2], "month", clk)
+    assert rep_month.total_count == 1
+    assert rep_month.movie_count == 1
+
+    let init = State { movies_loaded: true, config_loaded: true, movies: [MovieEntry { tmdb_id: 1, title: "奥本海默", runtime: 180, watched_date: "2026-12-20" }] }
+    let t = native.Test.open<State, Msg>(init, draw, on)
+    t.tap("root/home_layer/home_top/bar/actions/btn_report")
+    assert t.app.state.screen is .Report
+    t.tap("root/sub_layer/rep_top/r_bar/exp_top")
+    assert t.app.state.exporting_report == true
+    t.reply("movieHost", 200, "Pictures/JustSeen/movie-report-test.png")
+    assert t.app.state.exporting_report == false
+    assert t.app.state.notice == "已存至相册"
+
+    // Auto-dismiss fade-out timer clears notice smoothly after 3s + 0.34s
+    t.wait(3050.0)
+    assert t.app.state.notice_leaving == true
+    t.wait(400.0)
+    assert t.app.state.notice == ""
+    assert t.app.state.notice_leaving == false
+}

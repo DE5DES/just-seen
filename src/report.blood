@@ -1,0 +1,186 @@
+namespace app
+
+@derive(Eq, std.Json)
+pub struct StatBucket {
+    pub label: str = ""
+    pub count: u64 = 0
+}
+
+@derive(Eq, std.Json)
+pub struct PosterPick {
+    pub title: str = ""
+    pub local_uri: str = ""
+    pub display_uri: str = ""
+    pub tmdb_rating: f64 = 0.0
+}
+
+@derive(Eq, std.Json)
+pub struct ReportSummary {
+    pub period_title: str = ""
+    pub generated_date: str = ""
+    pub total_count: u64 = 0
+    pub movie_count: u64 = 0
+    pub tv_count: u64 = 0
+    pub total_watches: u64 = 0
+    pub total_minutes: i64 = 0
+    pub top_genres: Vec<StatBucket> = []
+    pub top_directors: Vec<StatBucket> = []
+    pub top_decades: Vec<StatBucket> = []
+    pub posters: Vec<PosterPick> = []
+}
+
+priv fn add_bucket(mut list: Vec<StatBucket>, label: str) {
+    if label.trim().len() == 0 { return }
+    for i in 0..list.len() {
+        if list[i].label == label {
+            list[i].count += 1
+            return
+        }
+    }
+    list.push(StatBucket { label: label.clone(), count: 1 })
+}
+
+priv fn sort_buckets(mut list: Vec<StatBucket>) {
+    let n = list.len()
+    for i in 1..n {
+        let j = i
+        while j > 0 && list[j].count > list[j - 1].count {
+            let tmp = list[j].clone()
+            list[j] = list[j - 1].clone()
+            list[j - 1] = move tmp
+            j -= 1
+        }
+    }
+}
+
+priv fn decade_of(year: str) -> str {
+    if year.len() < 4 { return "" }
+    let prefix = year[0..3]
+    "${prefix}0s"
+}
+
+priv fn watches_in_prefix(m: MovieEntry, prefix: str) -> u64 {
+    if prefix.len() == 0 {
+        return if m.logs.len() > 0 { m.logs.len() } else { 1 }
+    }
+    let cnt: u64 = 0
+    if m.logs.len() > 0 {
+        for log in m.logs {
+            if !log.date_unknown && log.watched_date.starts_with(prefix) {
+                cnt += 1
+            }
+        }
+    } else if !m.date_unknown && m.watched_date.starts_with(prefix) {
+        cnt = 1
+    }
+    cnt
+}
+
+priv fn estimated_minutes(m: MovieEntry) -> i64 {
+    if m.media_type == "tv" {
+        if m.episodes > 0 {
+            let per_ep = if m.runtime > 0 { m.runtime } else { 45 }
+            return m.episodes * per_ep
+        }
+        return m.runtime
+    }
+    if m.runtime > 0 { m.runtime } else { 0 }
+}
+
+pub fn compute_report(movies: Vec<MovieEntry>, scope: str, clock: native.Clock) -> ReportSummary {
+    let today = format_today(clock)
+    let m_str = if clock.month < 10 { "0${clock.month}" } else { "${clock.month}" }
+    let prefix = if scope == "month" {
+        "${clock.year}-$m_str"
+    } else if scope == "year" {
+        "${clock.year}"
+    } else {
+        ""
+    }
+    let period_title = if scope == "month" {
+        "${clock.year} 年 ${clock.month} 月观影报告"
+    } else if scope == "year" {
+        "${clock.year} 年度观影报告"
+    } else {
+        "全部观影报告"
+    }
+
+    let total_count: u64 = 0
+    let movie_count: u64 = 0
+    let tv_count: u64 = 0
+    let total_watches: u64 = 0
+    let total_minutes: i64 = 0
+    let genres: Vec<StatBucket> = []
+    let directors: Vec<StatBucket> = []
+    let decades: Vec<StatBucket> = []
+    let posters: Vec<PosterPick> = []
+
+    for m in movies {
+        let w = watches_in_prefix(m, prefix)
+        if w == 0 { continue }
+        total_count += 1
+        total_watches += w
+        if m.media_type == "tv" { tv_count += 1 } else { movie_count += 1 }
+        total_minutes += estimated_minutes(m) * w.to_i64()
+
+        for g in m.genres {
+            add_bucket(mut genres, g)
+        }
+        if m.director.len() > 0 {
+            add_bucket(mut directors, m.director)
+        }
+        let dec = decade_of(m.year)
+        if dec.len() > 0 {
+            add_bucket(mut decades, dec)
+        }
+
+        let disp = poster_display_uri(m)
+        if disp.len() > 0 {
+            posters.push(PosterPick {
+                title: m.title.clone()
+                local_uri: m.local_poster_uri.clone()
+                display_uri: move disp
+                tmdb_rating: m.tmdb_rating
+            })
+        }
+    }
+
+    sort_buckets(mut genres)
+    sort_buckets(mut directors)
+    sort_buckets(mut decades)
+
+    // Featured posters: top 6 by TMDB rating via partial selection (O(6n), no full sort)
+    let top_posters: Vec<PosterPick> = []
+    let used: Vec<bool> = []
+    for _ in 0..posters.len() { used.push(false) }
+    let plimit = if posters.len() > 6 { 6 } else { posters.len() }
+    for _ in 0..plimit {
+        let best: u64 = posters.len()
+        for i in 0..posters.len() {
+            if used[i] { continue }
+            if best == posters.len() || posters[i].tmdb_rating > posters[best].tmdb_rating { best = i }
+        }
+        used[best] = true
+        top_posters.push(posters[best].clone())
+    }
+
+    ReportSummary {
+        period_title
+        generated_date: today
+        total_count
+        movie_count
+        tv_count
+        total_watches
+        total_minutes
+        top_genres: move genres
+        top_directors: move directors
+        top_decades: move decades
+        posters: move top_posters
+    }
+}
+
+pub fn format_duration_cn(total_minutes: i64) -> str {
+    let h = total_minutes / 60
+    let m = total_minutes % 60
+    if h > 0 { "${h} 小时 ${m} 分" } else { "$m 分钟" }
+}

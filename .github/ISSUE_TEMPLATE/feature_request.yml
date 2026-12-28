@@ -1,0 +1,22 @@
+name: Feature Request
+description: Suggest an improvement aligned with Just Seen's minimalist design
+title: "[Feature]: "
+labels: ["enhancement"]
+body:
+  - type: markdown
+    attributes:
+      value: >
+        Just Seen is intentionally minimal and offline-first (no ratings, reviews, cloud sync, or social feeds).
+        Please describe the problem your idea solves.
+  - type: textarea
+    id: problem
+    attributes:
+      label: What problem does this solve?
+    validations:
+      required: true
+  - type: textarea
+    id: proposal
+    attributes:
+      label: Proposed solution
+    validations:
+      required: true

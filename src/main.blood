@@ -1,0 +1,1862 @@
+namespace app
+
+// --- Sorting, Classification & Local Search Helpers ---
+
+priv fn str_cmp(a: str, b: str) -> i64 {
+    let min_len = if a.len() < b.len() { a.len() } else { b.len() }
+    for i in 0..min_len {
+        let ba = a.byte(i)
+        let bb = b.byte(i)
+        if ba < bb { return -1 }
+        if ba > bb { return 1 }
+    }
+    if a.len() < b.len() { -1 } else if a.len() > b.len() { 1 } else { 0 }
+}
+
+pub fn display_watch_date(date: str, unknown: bool) -> str {
+    if unknown || date.trim().len() == 0 { "未知日期" } else { date.clone() }
+}
+
+priv fn movie_matches_query(m: MovieEntry, raw_q: str) -> bool {
+    let q = to_ascii_lower(raw_q.trim())
+    if q.len() == 0 { return true }
+    if contains_ci(m.title, q) { return true }
+    if contains_ci(m.original_title, q) { return true }
+    if contains_ci(m.director, q) { return true }
+    if contains_ci(m.year, q) { return true }
+    if contains_ci(media_label(m.media_type), q) { return true }
+    if contains_ci(display_watch_date(m.watched_date, m.date_unknown), q) { return true }
+    for g in m.genres {
+        if contains_ci(g, q) { return true }
+    }
+    for log in m.logs {
+        if contains_ci(display_watch_date(log.watched_date, log.date_unknown), q) { return true }
+        if log.season_label.len() > 0 && contains_ci(log.season_label, q) { return true }
+    }
+    false
+}
+
+priv fn movie_before(a: MovieEntry, b: MovieEntry) -> bool {
+    let a_unk = a.date_unknown || a.watched_date.trim().len() == 0
+    let b_unk = b.date_unknown || b.watched_date.trim().len() == 0
+    if a_unk != b_unk { return !a_unk }
+    if !a_unk {
+        let dcmp = str_cmp(a.watched_date, b.watched_date)
+        if dcmp != 0 { return dcmp > 0 }
+    }
+    a.updated_at > b.updated_at
+}
+
+// Filter + sort by watch date, returning indices into s.movies.
+// O(n log n) bottom-up merge sort over u64 indices: no MovieEntry clones,
+// so the home screen stays smooth with 1000+ entries.
+pub fn visible_indices(s: State) -> Vec<u64> {
+    let idx: Vec<u64> = []
+    for i in 0..s.movies.len() {
+        let m = s.movies[i]
+        if s.filter_media == "电影" && m.media_type != "movie" { continue }
+        if s.filter_media == "剧集" && m.media_type != "tv" { continue }
+        if s.filter_media != "全部" && s.filter_genre.len() > 0 && !vec_contains_str(m.genres, s.filter_genre) { continue }
+        idx.push(i)
+    }
+    sort_indices_by_watch(s.movies, mut idx)
+    idx
+}
+
+pub fn local_search_indices(s: State) -> Vec<u64> {
+    let q = s.search_query.trim()
+    let idx: Vec<u64> = []
+    if q.len() == 0 { return idx }
+    for i in 0..s.movies.len() {
+        if movie_matches_query(s.movies[i], q) { idx.push(i) }
+    }
+    sort_indices_by_watch(s.movies, mut idx)
+    idx
+}
+
+priv fn home_list_path(view_mode: str) -> str {
+    if view_mode == "grid" { "root/home_layer/list_area/home_grid" } else { "root/home_layer/list_area/home_tl" }
+}
+
+priv fn clamp_f32(v: f32, lo: f32, hi: f32) -> f32 {
+    if v < lo { lo } else if v > hi { hi } else { v }
+}
+
+priv fn sort_indices_by_watch(movies: Vec<MovieEntry>, mut idx: Vec<u64>) {
+    let n = idx.len()
+    if n < 2 { return }
+    let buf: Vec<u64> = idx.clone()
+    let width: u64 = 1
+    while width < n {
+        let lo: u64 = 0
+        while lo < n {
+            let mid = if lo + width < n { lo + width } else { n }
+            let hi = if lo + width * 2 < n { lo + width * 2 } else { n }
+            let i = lo
+            let j = mid
+            let k = lo
+            while k < hi {
+                let take_left = i < mid && (j >= hi || !movie_before(movies[idx[j]], movies[idx[i]]))
+                if take_left {
+                    buf[k] = idx[i]
+                    i += 1
+                } else {
+                    buf[k] = idx[j]
+                    j += 1
+                }
+                k += 1
+            }
+            lo = hi
+        }
+        for t in 0..n { idx[t] = buf[t] }
+        width = width * 2
+    }
+}
+
+pub fn visible_movies(s: State) -> Vec<MovieEntry> {
+    let list: Vec<MovieEntry> = []
+    for i in visible_indices(s) { list.push(s.movies[i].clone()) }
+    list
+}
+
+pub fn collect_all_genres(movies: Vec<MovieEntry>, filter_media: str) -> Vec<str> {
+    let out: Vec<str> = []
+    for m in movies {
+        if filter_media == "电影" && m.media_type != "movie" { continue }
+        if filter_media == "剧集" && m.media_type != "tv" { continue }
+        for g in m.genres {
+            if g.len() > 0 && !vec_contains_str(out, g) {
+                out.push(g.clone())
+            }
+        }
+    }
+    out
+}
+
+priv fn find_movie_idx(movies: Vec<MovieEntry>, media_type: str, tmdb_id: i64) -> Option<u64> {
+    for i in 0..movies.len() {
+        if movies[i].tmdb_id == tmdb_id && movies[i].media_type == media_type { return .Some(i) }
+    }
+    .None
+}
+
+// Up to `limit` posters still waiting for the offline disk cache.
+priv fn uncached_movies(s: State, limit: u64) -> Vec<(str, i64, str)> {
+    let out: Vec<(str, i64, str)> = []
+    for m in s.movies {
+        if out.len() >= limit { break }
+        if m.poster_path.len() == 0 || m.local_poster_uri.len() > 0 { continue }
+        let key = entry_key(m.media_type, m.tmdb_id)
+        if vec_contains_str(s.failed_cache_keys, key) { continue }
+        out.push((m.media_type.clone(), m.tmdb_id, poster_remote_url(m.poster_path)))
+    }
+    out
+}
+
+priv fn save_movies(s: State, mut cmds: native.Cmds<Msg>) {
+    cmds.save("movie_library_v1", std.json.encode(s.movies))
+}
+
+priv fn save_config(s: State, mut cmds: native.Cmds<Msg>) {
+    let cfg = AppConfig {
+        api_key: s.api_key.trim().clone()
+        proxy_host: s.proxy_host.trim().clone()
+        view_mode: s.view_mode.clone()
+    }
+    cmds.save("movie_config_v1", std.json.encode(cfg))
+}
+
+priv fn show_notice(mut s: State, mut cmds: native.Cmds<Msg>, move text: str, auto_hide: bool) {
+    cmds.animate()
+    s.notice = move text
+    s.notice_leaving = false
+    s.notice_seq += 1
+    if auto_hide {
+        cmds.after(3000.0, .StartFadeNotice(s.notice_seq))
+    }
+}
+
+priv fn clear_notice_now(mut s: State) {
+    s.notice = ""
+    s.notice_leaving = false
+    s.notice_seq += 1
+}
+
+// --- State Machine ---
+
+pub fn on(mut s: State, move msg: Msg, mut cmds: native.Cmds<Msg>) {
+    match move msg {
+        .MoviesLoaded(ok, body) => {
+            s.movies_loaded = true
+            if ok && body.len() > 0 {
+                let decoded = std.json.decode<Vec<MovieEntry>>(body) catch { _ => [] }
+                s.movies = move decoded
+            }
+        }
+        .ConfigLoaded(ok, body) => {
+            s.config_loaded = true
+            if ok && body.len() > 0 {
+                let cfg = std.json.decode<AppConfig>(body) catch { _ => AppConfig {} }
+                if cfg.api_key.len() > 0 { s.api_key = move cfg.api_key }
+                if cfg.proxy_host.len() > 0 { s.proxy_host = move cfg.proxy_host }
+                if cfg.view_mode == "grid" || cfg.view_mode == "timeline" {
+                    s.view_mode = move cfg.view_mode
+                }
+            }
+        }
+
+        // Navigation & Android gesture back (with subtle native layout animation)
+        .GoHome => {
+            cmds.animate()
+            s.screen = .Home
+            s.searching = false
+            s.fetching_detail = false
+        }
+        .OpenSearch => {
+            cmds.animate()
+            s.screen = .Search
+            clear_notice_now(mut s)
+        }
+        .OpenDetail(mt, tmdb_id) => {
+            cmds.animate()
+            s.screen = .Detail(move mt, tmdb_id)
+            clear_notice_now(mut s)
+        }
+        .OpenReport => {
+            cmds.animate()
+            s.screen = .Report
+            clear_notice_now(mut s)
+        }
+        .OpenSettings => {
+            cmds.animate()
+            s.screen = .Settings
+            clear_notice_now(mut s)
+        }
+        .BackFromEditor => {
+            cmds.animate()
+            if s.draft.is_editing || s.draft.is_rewatch {
+                s.screen = .Detail(s.draft.movie.media_type.clone(), s.draft.movie.tmdb_id)
+            } else {
+                s.screen = .Search
+            }
+        }
+        .HardwareBack => {
+            cmds.animate()
+            match s.screen {
+                .Home => {}
+                .Editor => {
+                    if s.draft.is_editing || s.draft.is_rewatch {
+                        s.screen = .Detail(s.draft.movie.media_type.clone(), s.draft.movie.tmdb_id)
+                    } else {
+                        s.screen = .Search
+                    }
+                }
+                .Search => {
+                    s.screen = .Home
+                    s.searching = false
+                    s.fetching_detail = false
+                }
+                .Detail(_, _) => { s.screen = .Home }
+                .Report => { s.screen = .Home }
+                .Settings => { s.screen = .Home }
+            }
+        }
+
+        // Home view, scroll-to-top, fast scrubber & classification filters
+        .ToggleViewMode => {
+            cmds.animate()
+            s.view_mode = if s.view_mode == "grid" { "timeline" } else { "grid" }
+            s.scrub_ratio = 0.0
+            save_config(s, mut cmds)
+            cmds.haptic(.Select)
+        }
+        .ScrollHomeTop => {
+            s.scrub_ratio = 0.0
+            cmds.scroll_to(home_list_path(s.view_mode), 0.0)
+            cmds.haptic(.Light)
+        }
+        .ScrubHome(drag, track_h, max_y) => {
+            match drag.phase {
+                .Start => {
+                    s.scrub_active = true
+                    s.scrub_start_ratio = s.scrub_ratio
+                    cmds.haptic(.Light)
+                }
+                .Move => {
+                    let usable = if track_h > 44.0 { track_h - 44.0 } else { 1.0 }
+                    let r = clamp_f32(s.scrub_start_ratio + drag.y / usable, 0.0, 1.0)
+                    s.scrub_ratio = r
+                    let target_y = if max_y > 0.0 { r * max_y } else { 0.0 }
+                    cmds.scroll_to(home_list_path(s.view_mode), target_y)
+                }
+                .Lift => { s.scrub_active = false }
+                .Cancel => { s.scrub_active = false }
+            }
+        }
+        .SetFilterMedia(mt) => {
+            cmds.animate()
+            s.filter_media = move mt
+            s.filter_genre = ""
+            s.scrub_ratio = 0.0
+            cmds.scroll_to(home_list_path(s.view_mode), 0.0)
+            cmds.haptic(.Select)
+        }
+        .SetFilterGenre(g) => {
+            cmds.animate()
+            if s.filter_genre == g {
+                s.filter_genre = ""
+            } else {
+                s.filter_genre = move g
+            }
+            s.scrub_ratio = 0.0
+            cmds.scroll_to(home_list_path(s.view_mode), 0.0)
+            cmds.haptic(.Select)
+        }
+        .ResetHomeFilters => {
+            cmds.animate()
+            s.filter_media = "全部"
+            s.filter_genre = ""
+            s.scrub_ratio = 0.0
+            cmds.haptic(.Select)
+        }
+
+        // Report
+        .SetReportScope(sc) => {
+            cmds.animate()
+            s.report_scope = move sc
+            cmds.haptic(.Select)
+        }
+        .StartExportReportImage => {
+            s.exporting_report = true
+            s.report_export_req_id += 1
+            show_notice(mut s, mut cmds, "生成长图中...", false)
+        }
+        .ExportReportImageReply(ok, body) => {
+            s.exporting_report = false
+            if ok {
+                cmds.haptic(.Success)
+                show_notice(mut s, mut cmds, "已存至相册", true)
+            } else {
+                cmds.haptic(.Error)
+                show_notice(mut s, mut cmds, "导出失败：$body", true)
+            }
+        }
+
+        // Unified Search (local library + online TMDB)
+        .EditSearchQuery(q) => {
+            s.search_query = move q
+            if s.search_query.trim().len() == 0 {
+                s.search_results = []
+                s.search_art_done = []
+            }
+        }
+        .ClearSearchQuery => {
+            cmds.animate()
+            s.search_query = ""
+            s.search_results = []
+            s.search_art_done = []
+            s.searching = false
+        }
+        .StartSearch => {
+            if s.api_key.trim().len() == 0 {
+                show_notice(mut s, mut cmds, "请先在设置填写 API Key", true)
+                cmds.haptic(.Warning)
+                return
+            }
+            if s.search_query.trim().len() == 0 {
+                show_notice(mut s, mut cmds, "请输入片名", true)
+                return
+            }
+            cmds.blur()
+            s.searching = true
+            s.search_lang_idx = 0
+            s.search_req_id += 1
+            s.search_results = []
+            s.search_art_done = []
+            s.notice = "搜索中..."
+        }
+        .SearchReply(ok, status, body) => {
+            if !ok {
+                s.searching = false
+                show_notice(mut s, mut cmds, "搜索失败（HTTP $status）", true)
+                cmds.haptic(.Error)
+                return
+            }
+            let parsed = std.json.decode<TmdbMultiResponse>(body) catch {
+                _ => {
+                    s.searching = false
+                    show_notice(mut s, mut cmds, "数据解析失败", true)
+                    return
+                }
+            }
+            let (_, year_filter) = split_query_year(s.search_query)
+            let filtered: Vec<TmdbMultiItem> = []
+            for item in parsed.results {
+                if item.media_type != "movie" && item.media_type != "tv" { continue }
+                if year_filter.len() == 4 {
+                    let y = extract_year(item_release_date(item))
+                    if y != year_filter { continue }
+                }
+                filtered.push(item.clone())
+            }
+            if filtered.len() == 0 && year_filter.len() == 4 {
+                for item in parsed.results {
+                    if item.media_type == "movie" || item.media_type == "tv" {
+                        filtered.push(item.clone())
+                    }
+                }
+            }
+            if filtered.len() == 0 && s.search_lang_idx < 2 {
+                s.search_lang_idx += 1
+                s.search_req_id += 1
+                s.notice = "搜索中..."
+                return
+            }
+            cmds.animate()
+            s.searching = false
+            s.search_active_lang = lang_code(s.search_lang_idx)
+            let flags: Vec<bool> = []
+            for _ in 0..filtered.len() { flags.push(false) }
+            s.search_results = move filtered
+            s.search_art_done = move flags
+            if s.search_results.len() == 0 {
+                show_notice(mut s, mut cmds, "未找到结果", true)
+            } else {
+                clear_notice_now(mut s)
+                cmds.haptic(.Light)
+            }
+        }
+        .SearchPosterReply(req_id, idx, ok, body) => {
+            if req_id != s.search_req_id || idx >= s.search_results.len() { return }
+            if idx < s.search_art_done.len() { s.search_art_done[idx] = true }
+            if !ok || body.len() == 0 { return }
+            let imgs = std.json.decode<TmdbImages>(body) catch { _ => return }
+            let best = pick_best_poster(s.search_results[idx].poster_path, .Some(imgs), s.search_results[idx].original_language)
+            if best.len() > 0 {
+                s.search_results[idx].poster_path = .Some(move best)
+            }
+        }
+        .PickSearchItem(idx) => {
+            if idx >= s.search_results.len() { return }
+            let item = s.search_results[idx]
+            let mt = if item.media_type == "tv" { "tv" } else { "movie" }
+            let rdate = item_release_date(item)
+            s.detail_partial = MovieEntry {
+                media_type: mt.clone()
+                tmdb_id: item.id
+                title: item_title(item)
+                original_title: item_original_title(item)
+                release_date: rdate.clone()
+                year: extract_year(rdate)
+                overview: item.overview.clone()
+                tmdb_rating: item.vote_average
+                poster_path: option_str(item.poster_path)
+            }
+            s.fetching_detail = true
+            s.detail_media_type = move mt
+            s.detail_tmdb_id = item.id
+            s.detail_lang_idx = 0
+            s.detail_req_id += 1
+            s.notice = "加载中..."
+        }
+        .DetailReply(ok, status, body) => {
+            if !ok {
+                s.fetching_detail = false
+                let today = format_today(cmds.clock())
+                let partial = s.detail_partial.clone()
+                cmds.animate()
+                open_editor_for_movie(mut s, move partial, today, false, false)
+                s.notice = "详情拉取受限（HTTP $status），已使用基础资料"
+                return
+            }
+            let detail = std.json.decode<TmdbDetailResponse>(body) catch {
+                _ => {
+                    s.fetching_detail = false
+                    let today = format_today(cmds.clock())
+                    let partial = s.detail_partial.clone()
+                    cmds.animate()
+                    open_editor_for_movie(mut s, move partial, today, false, false)
+                    return
+                }
+            }
+            let is_tv = s.detail_media_type == "tv"
+            let d_title = if is_tv { detail.name.clone() } else { detail.title.clone() }
+            let d_orig = if is_tv { detail.original_name.clone() } else { detail.original_title.clone() }
+            let d_date = if is_tv { detail.first_air_date.clone() } else { detail.release_date.clone() }
+
+            if s.detail_lang_idx == 0 {
+                if d_title.len() > 0 { s.detail_partial.title = d_title }
+                if d_orig.len() > 0 { s.detail_partial.original_title = d_orig }
+                if d_date.len() > 0 {
+                    s.detail_partial.release_date = d_date.clone()
+                    s.detail_partial.year = extract_year(d_date)
+                }
+                if is_tv {
+                    s.detail_partial.seasons = option_i64(detail.number_of_seasons)
+                    s.detail_partial.episodes = option_i64(detail.number_of_episodes)
+                    if detail.episode_run_time.len() > 0 && detail.episode_run_time[0] > 0 {
+                        s.detail_partial.runtime = detail.episode_run_time[0]
+                    }
+                } else {
+                    let rt = option_i64(detail.runtime)
+                    if rt > 0 { s.detail_partial.runtime = rt }
+                }
+                if detail.overview.len() > 0 { s.detail_partial.overview = detail.overview.clone() }
+                if detail.vote_average > 0.0 { s.detail_partial.tmdb_rating = detail.vote_average }
+                let dir = extract_director(detail.credits, detail.created_by)
+                if dir.len() > 0 { s.detail_partial.director = move dir }
+                if detail.genres.len() > 0 {
+                    let gs: Vec<str> = []
+                    for g in detail.genres {
+                        if g.name.len() > 0 { gs.push(g.name.clone()) }
+                    }
+                    s.detail_partial.genres = move gs
+                }
+                let best_poster = pick_best_poster(detail.poster_path, detail.images, detail.original_language)
+                if best_poster.len() > 0 { s.detail_partial.poster_path = move best_poster }
+            } else {
+                if s.detail_partial.title.len() == 0 && d_title.len() > 0 {
+                    s.detail_partial.title = d_title
+                }
+                if s.detail_partial.overview.len() == 0 && detail.overview.len() > 0 {
+                    s.detail_partial.overview = detail.overview.clone()
+                }
+                if s.detail_partial.genres.len() == 0 && detail.genres.len() > 0 {
+                    let gs: Vec<str> = []
+                    for g in detail.genres {
+                        if g.name.len() > 0 { gs.push(g.name.clone()) }
+                    }
+                    s.detail_partial.genres = move gs
+                }
+            }
+
+            let needs_text_fallback = (s.detail_partial.overview.len() == 0 || s.detail_partial.title.len() == 0) && s.detail_lang_idx < 2
+            if needs_text_fallback {
+                s.detail_lang_idx += 1
+                s.detail_req_id += 1
+                let next_lang = lang_code(s.detail_lang_idx)
+                s.notice = "补全中文简介，回退 $next_lang..."
+                return
+            }
+
+            s.fetching_detail = false
+            s.notice = ""
+            let today = format_today(cmds.clock())
+            let partial = s.detail_partial.clone()
+            cmds.animate()
+            let existing = find_movie_idx(s.movies, partial.media_type, partial.tmdb_id)
+            match existing {
+                .Some(idx) => {
+                    let m = s.movies[idx].clone()
+                    open_editor_for_movie(mut s, move m, today, true, false)
+                }
+                .None => {
+                    open_editor_for_movie(mut s, move partial, today, false, false)
+                }
+            }
+        }
+
+        // Editor (always "看过", choose specific date or unknown date)
+        .StartEditMovie(mt, tmdb_id) => {
+            match find_movie_idx(s.movies, mt, tmdb_id) {
+                .Some(idx) => {
+                    let m = s.movies[idx].clone()
+                    let today = format_today(cmds.clock())
+                    cmds.animate()
+                    open_editor_for_movie(mut s, move m, today, false, true)
+                }
+                .None => {}
+            }
+        }
+        .StartRewatchMovie(mt, tmdb_id) => {
+            match find_movie_idx(s.movies, mt, tmdb_id) {
+                .Some(idx) => {
+                    let m = s.movies[idx].clone()
+                    let today = format_today(cmds.clock())
+                    cmds.animate()
+                    open_editor_for_movie(mut s, move m, today, true, false)
+                }
+                .None => {}
+            }
+        }
+        .SetDateUnknown(unk) => {
+            cmds.animate()
+            s.draft.date_unknown = unk
+            if !unk && s.draft.watched_date.trim().len() == 0 {
+                s.draft.watched_date = format_today(cmds.clock())
+            }
+            cmds.haptic(.Select)
+        }
+        .EditDraftDate(d) => {
+            s.draft.watched_date = move d
+            s.draft.date_unknown = false
+        }
+        .EditDraftSeason(label) => {
+            s.draft.season_label = move label
+        }
+        .SetDraftToday => {
+            s.draft.watched_date = format_today(cmds.clock())
+            s.draft.date_unknown = false
+            cmds.haptic(.Select)
+        }
+        .SaveDraft => {
+            let now = cmds.time()
+            let unk = s.draft.date_unknown || s.draft.watched_date.trim().len() == 0
+            let wdate = if unk { "" } else { s.draft.watched_date.trim().clone() }
+            let mt = s.draft.movie.media_type.clone()
+            let tmdb_id = s.draft.movie.tmdb_id
+            let slabel = if mt == "tv" { s.draft.season_label.trim().clone() } else { "" }
+            match find_movie_idx(s.movies, mt, tmdb_id) {
+                .Some(idx) => {
+                    let m = s.movies[idx].clone()
+                    m.updated_at = now
+                    if s.draft.is_rewatch {
+                        m.logs.push(WatchLog {
+                            id: now.to_u64()
+                            watched_date: wdate.clone()
+                            date_unknown: unk
+                            season_label: slabel
+                        })
+                        if !unk && (m.date_unknown || str_cmp(wdate, m.watched_date) >= 0) {
+                            m.watched_date = wdate
+                            m.date_unknown = false
+                        }
+                    } else {
+                        m.watched_date = wdate.clone()
+                        m.date_unknown = unk
+                        if m.logs.len() > 0 {
+                            let last = m.logs.len() - 1
+                            m.logs[last].watched_date = wdate
+                            m.logs[last].date_unknown = unk
+                            if mt == "tv" {
+                                m.logs[last].season_label = slabel
+                            }
+                        } else {
+                            m.logs.push(WatchLog {
+                                id: now.to_u64()
+                                watched_date: wdate
+                                date_unknown: unk
+                                season_label: slabel
+                            })
+                        }
+                    }
+                    s.movies[idx] = move m
+                }
+                .None => {
+                    let m = s.draft.movie.clone()
+                    m.watched_date = wdate.clone()
+                    m.date_unknown = unk
+                    m.created_at = now
+                    m.updated_at = now
+                    m.logs = [WatchLog {
+                        id: now.to_u64()
+                        watched_date: wdate
+                        date_unknown: unk
+                        season_label: slabel
+                    }]
+                    s.movies.push(move m)
+                }
+            }
+            save_movies(s, mut cmds)
+            cmds.haptic(.Success)
+            cmds.animate()
+            s.screen = .Detail(move mt, tmdb_id)
+            show_notice(mut s, mut cmds, if s.draft.is_editing { "已更新" } else { "已记看过" }, true)
+        }
+
+        // Delete
+        .RequestDeleteMovie(mt, tmdb_id) => {
+            cmds.ask("删除记录", "确定从本地片库中删除这部作品及其观影记录吗？", [
+                native.Choice { label: "取消", msg: .DismissNotice, cancel: true }
+                native.Choice { label: "删除", msg: .ConfirmDeleteMovie(move mt, tmdb_id), danger: true }
+            ])
+        }
+        .ConfirmDeleteMovie(mt, tmdb_id) => {
+            let next: Vec<MovieEntry> = []
+            for m in s.movies {
+                if !(m.tmdb_id == tmdb_id && m.media_type == mt) { next.push(m.clone()) }
+            }
+            s.movies = move next
+            save_movies(s, mut cmds)
+            cmds.haptic(.Medium)
+            cmds.animate()
+            s.screen = .Home
+            show_notice(mut s, mut cmds, "已删除", true)
+        }
+
+        // Poster offline cache
+        .PosterCached(mt, tmdb_id, ok, uri) => {
+            if ok && uri.len() > 0 {
+                match find_movie_idx(s.movies, mt, tmdb_id) {
+                    .Some(idx) => {
+                        s.movies[idx].local_poster_uri = move uri
+                        s.cache_unsaved += 1
+                    }
+                    .None => {}
+                }
+            } else {
+                let key = entry_key(mt, tmdb_id)
+                if !vec_contains_str(s.failed_cache_keys, key) {
+                    s.failed_cache_keys.push(move key)
+                }
+            }
+            // Batch writes: re-encoding a 1000-entry library per poster froze the UI.
+            if s.cache_unsaved >= 40 || (s.cache_unsaved > 0 && uncached_movies(s, 1).len() == 0) {
+                s.cache_unsaved = 0
+                save_movies(s, mut cmds)
+            }
+        }
+
+        // Settings & JSON Backup
+        .EditApiKey(v) => { s.api_key = move v }
+        .EditProxyHost(v) => { s.proxy_host = move v }
+        .SaveSettings => {
+            save_config(s, mut cmds)
+            cmds.haptic(.Success)
+            show_notice(mut s, mut cmds, "已保存", true)
+        }
+        .StartExportJson => {
+            s.exporting = true
+            s.export_req_id += 1
+            show_notice(mut s, mut cmds, "导出中...", false)
+        }
+        .ExportReply(ok, body) => {
+            s.exporting = false
+            if ok {
+                cmds.haptic(.Success)
+                show_notice(mut s, mut cmds, "已导出 ${s.movies.len()} 部", true)
+            } else {
+                cmds.haptic(.Error)
+                show_notice(mut s, mut cmds, "导出失败：$body", true)
+            }
+        }
+        .StartImportJson => {
+            s.importing = true
+            s.import_req_id += 1
+            show_notice(mut s, mut cmds, "选择备份文件...", false)
+        }
+        .ImportReply(ok, body) => {
+            s.importing = false
+            if !ok {
+                cmds.haptic(.Error)
+                show_notice(mut s, mut cmds, "导入失败：$body", true)
+                return
+            }
+            if body.trim().len() == 0 {
+                show_notice(mut s, mut cmds, "已取消导入", true)
+                return
+            }
+            let bundle = std.json.decode<BackupBundle>(body) catch {
+                _ => {
+                    let raw_list = std.json.decode<Vec<MovieEntry>>(body) catch {
+                        _ => {
+                            cmds.haptic(.Error)
+                            show_notice(mut s, mut cmds, "JSON 格式不匹配，导入未执行", true)
+                            return
+                        }
+                    }
+                    BackupBundle { movies: move raw_list }
+                }
+            }
+            let added: u64 = 0
+            let updated: u64 = 0
+            for incoming in bundle.movies {
+                let mt = if incoming.media_type == "tv" { "tv" } else { "movie" }
+                match find_movie_idx(s.movies, mt, incoming.tmdb_id) {
+                    .Some(idx) => {
+                        let m = incoming.clone()
+                        m.media_type = mt
+                        // Keep the cached file only if the poster itself is unchanged.
+                        m.local_poster_uri = if s.movies[idx].poster_path == incoming.poster_path { s.movies[idx].local_poster_uri.clone() } else { "" }
+                        s.movies[idx] = move m
+                        updated += 1
+                    }
+                    .None => {
+                        let m = incoming.clone()
+                        m.media_type = mt
+                        m.local_poster_uri = ""
+                        s.movies.push(move m)
+                        added += 1
+                    }
+                }
+            }
+            s.failed_cache_keys = []
+            s.cache_epoch += 1
+            save_movies(s, mut cmds)
+            cmds.haptic(.Success)
+            show_notice(mut s, mut cmds, "导入完成：新增 $added 部，更新 $updated 部", true)
+        }
+        .DismissNotice => {
+            if s.notice.len() > 0 && !s.notice_leaving {
+                s.notice_leaving = true
+                cmds.after(260.0, .FinishDismissNotice(s.notice_seq))
+            }
+        }
+        .StartFadeNotice(seq) => {
+            if seq == s.notice_seq && s.notice.len() > 0 && !s.notice_leaving {
+                s.notice_leaving = true
+                cmds.after(340.0, .FinishDismissNotice(seq))
+            }
+        }
+        .FinishDismissNotice(seq) => {
+            if seq == s.notice_seq {
+                cmds.animate()
+                s.notice = ""
+                s.notice_leaving = false
+            }
+        }
+    }
+}
+
+priv fn open_editor_for_movie(mut s: State, move m: MovieEntry, today: str, is_rewatch: bool, is_editing: bool) {
+    let date_unknown = if is_editing { m.date_unknown } else { false }
+    let watched_date = if is_editing && !m.date_unknown && m.watched_date.len() > 0 { m.watched_date.clone() } else { today }
+    let season_label = if m.media_type == "tv" {
+        if is_editing && m.logs.len() > 0 {
+            m.logs[m.logs.len() - 1].season_label.clone()
+        } else if is_rewatch {
+            "第 ${m.logs.len() + 1} 季"
+        } else {
+            ""
+        }
+    } else {
+        ""
+    }
+    s.draft = DraftEntry {
+        movie: move m
+        is_rewatch
+        is_editing
+        watched_date
+        date_unknown
+        season_label
+    }
+    s.screen = .Editor
+}
+
+// --- Views ---
+
+pub fn draw(s: State, mut v: native.View<Msg>) {
+    v.status_bar(.Light)
+
+    // Boot storage loads
+    if !s.movies_loaded {
+        v.call("load_movies", "storage", "get", "[\"movie_library_v1\"]") { move r => .MoviesLoaded(r.ok, move r.body) }
+    }
+    if !s.config_loaded {
+        v.call("load_config", "storage", "get", "[\"movie_config_v1\"]") { move r => .ConfigLoaded(r.ok, move r.body) }
+    }
+
+    // Intercept Android full-screen gesture back on all sub-screens
+    if !(s.screen is .Home) {
+        v.listen("android_back", "movieHost", "hardwareBack", "[]") { move _ => .HardwareBack }
+    }
+
+    // TMDB network tasks
+    if s.searching {
+        let req = build_search_request(s)
+        v.fetch("search_${s.search_req_id}", req) { move r => .SearchReply(r.ok, r.status, move r.body) }
+    }
+    // Parallel textless art-poster upgrade for search results (keeps whole app poster aesthetic unified)
+    if s.screen is .Search && !s.searching && s.search_results.len() > 0 {
+        let art_limit = if s.search_results.len() > 8 { 8 } else { s.search_results.len() }
+        for i in 0..art_limit {
+            let done = if i < s.search_art_done.len() { s.search_art_done[i] } else { true }
+            if !done {
+                let item = s.search_results[i]
+                let mt = if item.media_type == "tv" { "tv" } else { "movie" }
+                let req = build_images_request(s, mt, item.id)
+                let rid = s.search_req_id
+                v.fetch("simg_${rid}_$i", req) { move r => .SearchPosterReply(rid, i, r.ok, move r.body) }
+            }
+        }
+    }
+    if s.fetching_detail {
+        let req = build_detail_request(s)
+        v.fetch("detail_${s.detail_req_id}", req) { move r => .DetailReply(r.ok, r.status, move r.body) }
+    }
+
+    // Background offline poster caching (4 downloads in flight)
+    if s.movies_loaded {
+        for (mt, tmdb_id, url) in uncached_movies(s, 4) {
+            let u = native.quoted(url)
+            let key = native.quoted(entry_key(mt, tmdb_id))
+            v.call("cache_${mt}_${tmdb_id}_${s.cache_epoch}", "movieHost", "cachePoster", "[$u,$key]") { move r => .PosterCached(mt.clone(), tmdb_id, r.ok, move r.body) }
+        }
+    }
+
+    // JSON Backup host tasks
+    if s.exporting {
+        let bundle = BackupBundle { version: 2, exported_at: v.time(), movies: s.movies.clone() }
+        let payload = native.quoted(std.json.encode(bundle))
+        let fname = native.quoted("just-seen-backup-${format_today(v.clock())}.json")
+        v.call("export_${s.export_req_id}", "movieHost", "exportBackup", "[$payload,$fname]") { move r => .ExportReply(r.ok, move r.body) }
+    }
+    if s.importing {
+        v.call("import_${s.import_req_id}", "movieHost", "importBackup", "[]") { move r => .ImportReply(r.ok, move r.body) }
+    }
+    if s.exporting_report {
+        let rep = compute_report(s.movies, s.report_scope, v.clock())
+        let payload = native.quoted(std.json.encode(rep))
+        v.call("exp_rep_${s.report_export_req_id}", "movieHost", "exportReportImage", "[$payload]") { move r => .ExportReportImageReply(r.ok, move r.body) }
+    }
+
+    v.col("root", native.Style { flex: 1.0, background: BG_PURE }) { v =>
+        // Keep Home always mounted so returning from Detail/Search preserves exact scroll position
+        v.col("home_layer", native.Style { flex: 1.0 }) { v =>
+            draw_home(s, mut v)
+        }
+        if !(s.screen is .Home) {
+            v.col("sub_layer", native.Style {
+                position: .Absolute
+                left: 0.0
+                right: 0.0
+                top: 0.0
+                bottom: 0.0
+                background: BG_PURE
+            }) { v =>
+                match s.screen {
+                    .Home => {}
+                    .Search => draw_search(s, mut v)
+                    .Detail(mt, tmdb_id) => draw_detail(s, mt, tmdb_id, mut v)
+                    .Editor => draw_editor(s, mut v)
+                    .Report => draw_report(s, mut v)
+                    .Settings => draw_settings(s, mut v)
+                }
+            }
+        }
+    }
+}
+
+// Reusable animated toast banner with perfectly centered SVG close button
+priv fn draw_notice_bar(s: State, mut v: native.View<Msg>) {
+    if s.notice.len() == 0 { return }
+    let vis = v.spring("notice_vis_${s.notice_seq}", if s.notice_leaving { 0.0 } else { 1.0 }, native.SMOOTH)
+    let dy = (1.0 - vis) * -10.0
+    let sc = 0.96 + 0.04 * vis
+    v.row("notice_bar_${s.notice_seq}", native.Style {
+        background: BG_SURFACE
+        radius: 12.0
+        padding_left: 12.0
+        padding_right: 8.0
+        padding_y: 8.0
+        gap: 10.0
+        justify: .Between
+        align: .Center
+        border_width: 1.0
+        border_color: BORDER_HAIR
+        opacity: vis
+        move_y: dy
+        scale: sc
+    }) { v =>
+        v.text("n_txt", s.notice, native.Style { flex: 1.0, font_size: 12.0, line_height: 17.0, weight: .Semibold, color: ACCENT_GOLD })
+        v.col("n_close", native.Style {
+            width: 26.0
+            height: 26.0
+            radius: 13.0
+            background: BG_ELEVATED
+            justify: .Center
+            align: .Center
+            press_scale: 0.88
+            press_opacity: 0.7
+        }) { v =>
+            v.on_press(.DismissNotice)
+            v.svg("x_svg", native.Svg { width: 10.0, height: 10.0, vb_width: 10.0, vb_height: 10.0 }, native.Style { width: 10.0, height: 10.0 }) { v =>
+                let stroke = native.Shape { stroke: .Solid(INK_SECONDARY), stroke_width: 1.8, stroke_cap: .Round }
+                v.line("l1", 1.5, 1.5, 8.5, 8.5, stroke)
+                v.line("l2", 8.5, 1.5, 1.5, 8.5, stroke)
+            }
+        }
+    }
+}
+
+// 1. HOME: Pure Poster Wall (Default) + Scroll-to-Top Brand + Fast Scroller + Media & Genre Classification
+priv fn draw_home(s: State, mut v: native.View<Msg>) {
+    let top = v.env.top + 8.0
+    let bottom = v.env.bottom + 24.0
+    let list = visible_indices(s)
+    let genres = collect_all_genres(s.movies, s.filter_media)
+    let is_filtering = s.filter_media != "全部" || s.filter_genre.len() > 0
+
+    v.col("home_top", native.Style { padding_top: top, padding_x: 12.0, padding_bottom: 10.0, gap: 10.0, background: BG_PURE }) { v =>
+        // Refined Minimalist Header Bar: tap brand to scroll top; clean icon hierarchy on right
+        v.row("bar", native.Style { justify: .Between, align: .Center }) { v =>
+            v.row("brand", native.Style { align: .Baseline, gap: 6.0, padding_y: 2.0, press_scale: 0.96, press_opacity: 0.75 }) { v =>
+                v.on_press(.ScrollHomeTop)
+                v.text("h_title", "Just Seen", T_H1)
+                v.text("h_count", "${list.len()}", native.Style { font_size: 13.0, weight: .Bold, color: INK_MUTED })
+            }
+            v.row("actions", native.Style { gap: 8.0, align: .Center }) { v =>
+                // Primary unified Search pill (local library + online TMDB)
+                v.row("btn_search", native.Style {
+                    height: 34.0
+                    padding_x: 12.0
+                    radius: 17.0
+                    gap: 5.0
+                    background: INK_PRIMARY
+                    align: .Center
+                    justify: .Center
+                    press_scale: 0.94
+                    press_opacity: 0.85
+                }) { v =>
+                    v.on_press(.OpenSearch)
+                    v.svg("ic_s", native.Svg { width: 13.0, height: 13.0, vb_width: 16.0, vb_height: 16.0 }, native.Style { width: 13.0, height: 13.0 }) { v =>
+                        let st = native.Shape { fill: .None, stroke: .Solid(BG_PURE), stroke_width: 2.0, stroke_cap: .Round }
+                        v.circle("c", 7.0, 7.0, 4.6, st)
+                        v.line("h", 10.6, 10.6, 14.2, 14.2, st)
+                    }
+                    v.text("lbl", "搜片", native.Style { font_size: 13.0, weight: .Bold, color: BG_PURE })
+                }
+
+                // Secondary circular icon button: Report
+                v.col("btn_report", native.Style {
+                    width: 34.0
+                    height: 34.0
+                    radius: 17.0
+                    background: BG_SURFACE
+                    border_width: 1.0
+                    border_color: BORDER_HAIR
+                    align: .Center
+                    justify: .Center
+                    press_scale: 0.92
+                    press_opacity: 0.75
+                }) { v =>
+                    v.on_press(.OpenReport)
+                    v.svg("ic_r", native.Svg { width: 15.0, height: 15.0, vb_width: 16.0, vb_height: 16.0 }, native.Style { width: 15.0, height: 15.0 }) { v =>
+                        let fl = native.Shape { fill: .Solid(INK_PRIMARY) }
+                        v.rect("b1", 2.0, 9.0, 2.8, 5.0, 1.0, 1.0, fl)
+                        v.rect("b2", 6.6, 4.0, 2.8, 10.0, 1.0, 1.0, fl)
+                        v.rect("b3", 11.2, 6.5, 2.8, 7.5, 1.0, 1.0, fl)
+                    }
+                }
+
+                // Secondary circular icon button: Settings
+                v.col("btn_set", native.Style {
+                    width: 34.0
+                    height: 34.0
+                    radius: 17.0
+                    background: BG_SURFACE
+                    border_width: 1.0
+                    border_color: BORDER_HAIR
+                    align: .Center
+                    justify: .Center
+                    press_scale: 0.92
+                    press_opacity: 0.75
+                }) { v =>
+                    v.on_press(.OpenSettings)
+                    v.svg("ic_cfg", native.Svg { width: 15.0, height: 15.0, vb_width: 16.0, vb_height: 16.0 }, native.Style { width: 15.0, height: 15.0 }) { v =>
+                        let st = native.Shape { fill: .None, stroke: .Solid(INK_PRIMARY), stroke_width: 1.7, stroke_cap: .Round }
+                        let dot = native.Shape { fill: .Solid(INK_PRIMARY) }
+                        v.line("l1", 2.0, 5.0, 14.0, 5.0, st)
+                        v.circle("d1", 10.5, 5.0, 2.0, dot)
+                        v.line("l2", 2.0, 11.0, 14.0, 11.0, st)
+                        v.circle("d2", 5.5, 11.0, 2.0, dot)
+                    }
+                }
+            }
+        }
+
+        // Primary segmented control: All / Movies / TV (clear 1st-level hierarchy)
+        if s.movies.len() > 0 {
+            let movie_cnt: u64 = 0
+            let tv_cnt: u64 = 0
+            for m in s.movies {
+                if m.media_type == "tv" { tv_cnt += 1 } else { movie_cnt += 1 }
+            }
+            v.row("seg_wrap", native.Style { gap: 6.0, align: .Center }) { v =>
+                v.row("media_seg", native.Style {
+                    flex: 1.0
+                    background: BG_SURFACE
+                    radius: 12.0
+                    padding: 3.0
+                    gap: 3.0
+                    border_width: 1.0
+                    border_color: BORDER_HAIR
+                }) { v =>
+                    v.button("m_all", "全部 ${s.movies.len()}", .SetFilterMedia("全部"), seg_style(s.filter_media == "全部"))
+                    v.button("m_movie", "电影 $movie_cnt", .SetFilterMedia("电影"), seg_style(s.filter_media == "电影"))
+                    v.button("m_tv", "剧集 $tv_cnt", .SetFilterMedia("剧集"), seg_style(s.filter_media == "剧集"))
+                }
+                v.button("btn_mode", if s.view_mode == "grid" { "时间轴" } else { "海报墙" }, .ToggleViewMode, native.Style {
+                    background: BG_SURFACE
+                    color: INK_SECONDARY
+                    font_size: 12.0
+                    weight: .Bold
+                    padding_x: 11.0
+                    padding_y: 10.0
+                    radius: 12.0
+                    border_width: 1.0
+                    border_color: BORDER_HAIR
+                    press_scale: 0.96
+                })
+            }
+
+            // Secondary sub-categories (genres) smoothly appear underneath when Movie or TV is selected
+            if s.filter_media != "全部" && genres.len() > 0 {
+                v.strip("genre_strip", native.Style { gap: 6.0, align: .Center }, native.ScrollOptions { bars: false }) { v =>
+                    v.text("sub_label", "${s.filter_media} ·", native.Style { font_size: 11.0, weight: .Bold, color: INK_MUTED, padding_right: 2.0 })
+                    v.button("g_all", "全部类型", .SetFilterGenre(""), sub_chip_style(s.filter_genre.len() == 0))
+                    for i in 0..genres.len() {
+                        let g = genres[i]
+                        v.button("g_$i", g, .SetFilterGenre(g.clone()), sub_chip_style(s.filter_genre == g))
+                    }
+                }
+            }
+        }
+
+        draw_notice_bar(s, mut v)
+    }
+
+    if list.len() == 0 {
+        v.col("empty_wrap", native.Style { flex: 1.0, justify: .Center, align: .Center, padding: 32.0, gap: 14.0 }) { v =>
+            v.text("e_title", if s.movies.len() == 0 { "片库为空" } else { "无匹配记录" }, T_H2)
+            v.text("e_sub", if s.movies.len() == 0 { "点右上角「搜片」，开始你的海报墙。" } else { "换个关键词，或清除筛选。" }, native.Style { text_align: .Center, ..T_SUB })
+            if s.movies.len() == 0 {
+                v.button("e_add", "去搜片", .OpenSearch, S_BTN_PRIMARY)
+            } else if is_filtering {
+                v.button("e_reset", "显示全部", .ResetHomeFilters, S_BTN_WHITE)
+            }
+        }
+        return
+    }
+
+    let screen_w = if v.env.width > 200.0 { v.env.width } else { 390.0 }
+    let screen_h = if v.env.height > 400.0 { v.env.height } else { 840.0 }
+    let pad_x: f32 = 10.0
+    let gap: f32 = 6.0
+    let poster_w = (screen_w - pad_x * 2.0 - gap * 2.0) / 3.0
+    let poster_h = poster_w * 1.5
+    let n = list.len()
+    let grid_rows = (n + 2) / 3
+    let grid_row_h = poster_h + gap
+    let tl_card_h: f32 = 117.0
+    let tl_row_h = tl_card_h + 8.0
+    let total_rows = if s.view_mode == "grid" { grid_rows } else { n }
+    let content_h = if s.view_mode == "grid" {
+        grid_rows.to_f32() * grid_row_h + bottom
+    } else {
+        n.to_f32() * tl_row_h + bottom
+    }
+    let list_view_h = if screen_h - top - 132.0 > 240.0 { screen_h - top - 132.0 } else { 420.0 }
+    let max_scroll_y = if content_h > list_view_h { content_h - list_view_h } else { 0.0 }
+
+    v.col("list_area", native.Style { flex: 1.0 }) { v =>
+        if s.view_mode == "grid" {
+            // Pure 3-column Poster Wall, virtualized (native scrollbar hidden in favor of right fast scrubber)
+            v.list_with("home_grid", grid_rows, grid_row_h, native.Style { flex: 1.0, padding_x: pad_x, padding_bottom: bottom }, native.ScrollOptions { bars: false }) { v, r =>
+                let start = r * 3
+                v.row("gr", native.Style { gap, align: .Start }) { v =>
+                    for c in 0..3 {
+                        let idx = start + c
+                        if idx < n {
+                            let m = s.movies[list[idx]]
+                            let uri = poster_display_uri(m)
+                            let key = entry_key(m.media_type, m.tmdb_id)
+                            v.col("tile_$key", native.Style { width: poster_w, gap: 4.0, press_scale: 0.96 }) { v =>
+                                v.on_press(.OpenDetail(m.media_type.clone(), m.tmdb_id))
+                                v.col("box", native.Style {
+                                    width: poster_w
+                                    height: poster_h
+                                    radius: 9.0
+                                    background: BG_SURFACE
+                                    overflow: .Hidden
+                                    border_width: 1.0
+                                    border_color: BORDER_HAIR
+                                }) { v =>
+                                    if uri.len() > 0 {
+                                        v.image("img", uri, .Cover, native.Style { width: poster_w, height: poster_h })
+                                    } else {
+                                        v.col("ph", native.Style { flex: 1.0, justify: .Center, align: .Center, padding: 8.0 }) { v =>
+                                            v.text("ph_t", m.title, native.Style { font_size: 13.0, weight: .Bold, color: INK_PRIMARY, text_align: .Center })
+                                        }
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        } else {
+            // Clean Timeline View, virtualized with fixed-height cards (native scrollbar hidden)
+            v.list_with("home_tl", n, tl_row_h, native.Style { flex: 1.0, padding_x: pad_x, padding_bottom: bottom }, native.ScrollOptions { bars: false }) { v, i =>
+                let m = s.movies[list[i]]
+                let uri = poster_display_uri(m)
+                let wdate = display_watch_date(m.watched_date, m.date_unknown)
+                v.row("tl", native.Style {
+                    height: tl_card_h
+                    background: BG_SURFACE
+                    radius: 14.0
+                    padding: 12.0
+                    gap: 12.0
+                    border_width: 1.0
+                    border_color: BORDER_HAIR
+                    press_scale: 0.98
+                    press_opacity: 0.88
+                }) { v =>
+                    v.on_press(.OpenDetail(m.media_type.clone(), m.tmdb_id))
+                    if uri.len() > 0 {
+                        v.image("img", uri, .Cover, native.Style { width: 62.0, height: 93.0, radius: 8.0, background: BG_ELEVATED })
+                    } else {
+                        v.col("ph", native.Style { width: 62.0, height: 93.0, radius: 8.0, background: BG_ELEVATED, justify: .Center, align: .Center }) { v =>
+                            v.text("p", "无图", T_MICRO)
+                        }
+                    }
+                    v.col("meta", native.Style { flex: 1.0, gap: 5.0, justify: .Center }) { v =>
+                        v.row("trow", native.Style { justify: .Between, align: .Center, gap: 6.0 }) { v =>
+                            v.lines("title", m.title, 1, native.Style { flex: 1.0, ..T_TITLE })
+                            v.text("mtag", media_label(m.media_type), native.Style {
+                                background: BG_CHIP
+                                color: INK_SECONDARY
+                                font_size: 10.0
+                                weight: .Bold
+                                padding_x: 7.0
+                                padding_y: 3.0
+                                radius: 6.0
+                            })
+                        }
+                        let count_str = if m.logs.len() > 1 {
+                            if m.media_type == "tv" { " · ${m.logs.len()} 季" } else { " · ${m.logs.len()} 刷" }
+                        } else {
+                            ""
+                        }
+                        v.text("date", "$wdate$count_str", native.Style { font_size: 13.0, weight: .Semibold, color: ACCENT_GOLD })
+                        let dir_str = if m.director.len() > 0 { " · ${m.director}" } else { "" }
+                        let extra_str = if m.media_type == "tv" && m.seasons > 0 {
+                            " · 共${m.seasons}季"
+                        } else if m.runtime > 0 {
+                            " · ${m.runtime}分钟"
+                        } else {
+                            ""
+                        }
+                        v.lines("info", "${m.year}$dir_str$extra_str", 1, T_SUB)
+                        if m.genres.len() > 0 {
+                            v.lines("gen", join_tags(m.genres), 1, T_MICRO)
+                        }
+                    }
+                }
+            }
+        }
+
+        // Draggable right-edge fast scrubber (sibling overlay outside v.list to support drag gestures)
+        if total_rows > 8 && max_scroll_y > 0.0 {
+            let track_h = if list_view_h - bottom - 24.0 > 200.0 { list_view_h - bottom - 24.0 } else { 200.0 }
+            let thumb_h: f32 = 46.0
+            let thumb_y = clamp_f32(s.scrub_ratio, 0.0, 1.0) * (track_h - thumb_h)
+            let est_idx_f = clamp_f32(s.scrub_ratio, 0.0, 1.0) * (n - 1).to_f32()
+            let est_idx = est_idx_f.to_u64()
+            let safe_idx = if est_idx < n { est_idx } else { n - 1 }
+            let cur_m = s.movies[list[safe_idx]]
+            let scrub_label = if cur_m.date_unknown || cur_m.watched_date.len() < 7 {
+                "未知日期"
+            } else {
+                cur_m.watched_date[0..7].clone()
+            }
+
+            if s.scrub_active {
+                v.row("scrub_tip", native.Style {
+                    position: .Absolute
+                    right: 46.0
+                    top: thumb_y + 12.0
+                    background: BG_ELEVATED
+                    padding_x: 12.0
+                    padding_y: 6.0
+                    radius: 12.0
+                    border_width: 1.0
+                    border_color: ACCENT_GOLD.fade(0.6)
+                }) { v =>
+                    v.text("st", scrub_label, native.Style { font_size: 13.0, weight: .Bold, color: ACCENT_GOLD })
+                }
+            }
+
+            v.col("scrubber", native.Style {
+                position: .Absolute
+                right: 8.0
+                top: 10.0
+                height: track_h
+                width: 30.0
+                align: .End
+            }) { v =>
+                v.on_drag { d => .ScrubHome(d, track_h, max_scroll_y) }
+                // Subtle track line when dragging
+                if s.scrub_active {
+                    v.col("track_bg", native.Style {
+                        position: .Absolute
+                        right: 4.0
+                        top: 0.0
+                        bottom: 0.0
+                        width: 3.0
+                        radius: 2.0
+                        background: BORDER_HAIR
+                    }) { v => }
+                }
+                v.col("thumb", native.Style {
+                    position: .Absolute
+                    right: 2.0
+                    top: thumb_y
+                    width: if s.scrub_active { 7.0 } else { 5.0 }
+                    height: thumb_h
+                    radius: 4.0
+                    background: if s.scrub_active { ACCENT_GOLD } else { INK_PRIMARY.fade(0.45) }
+                }) { v => }
+            }
+        }
+    }
+}
+
+// 2. UNIFIED SEARCH SCREEN (Instant Local Library Search + On-Demand TMDB Search)
+priv fn draw_search(s: State, mut v: native.View<Msg>) {
+    let top = v.env.top + 10.0
+    let bottom = v.env.bottom + 24.0
+    let q_trimmed = s.search_query.trim()
+    let local_hits = local_search_indices(s)
+
+    v.col("search_top", native.Style { padding_top: top, padding_x: 14.0, padding_bottom: 12.0, gap: 10.0, background: BG_PURE }) { v =>
+        v.row("s_bar", native.Style { justify: .Between, align: .Center }) { v =>
+            v.button("back", "← 返回", .GoHome, S_BTN_GHOST)
+            v.text("s_title", "搜片", T_H2)
+            v.col("sp", native.Style { width: 62.0 }) { v => }
+        }
+        v.row("s_row", native.Style { gap: 8.0, align: .Center }) { v =>
+            v.field("q_input", s.search_query, native.Field { placeholder: "搜已看记录，或去 TMDB 记新片", return_key: .Search, autofocus: true }, native.Style { flex: 1.0, ..S_INPUT }) { move t => .EditSearchQuery(move t) }
+            v.on_submit(.StartSearch)
+            if q_trimmed.len() > 0 {
+                v.button("clr", "清空", .ClearSearchQuery, S_BTN_GHOST)
+            }
+            v.button("go", if s.searching { "..." } else { "TMDB" }, .StartSearch, S_BTN_PRIMARY)
+        }
+        draw_notice_bar(s, mut v)
+    }
+
+    v.scroll("search_scroll", native.Style { flex: 1.0, padding_x: 14.0, padding_bottom: bottom, gap: 10.0 }) { v =>
+        if s.fetching_detail {
+            v.row("loading_detail", native.Style { justify: .Center, align: .Center, padding: 20.0, gap: 10.0 }) { v =>
+                v.spinner("sp", ACCENT_GOLD)
+                v.text("lt", "加载中...", T_SUB)
+            }
+        }
+
+        if q_trimmed.len() == 0 && s.search_results.len() == 0 {
+            v.col("s_hint", native.Style { padding_y: 36.0, align: .Center, gap: 6.0 }) { v =>
+                v.text("sh1", "输入片名、导演或日期", T_SUB)
+                v.text("sh2", "优先匹配本地已看记录，按回车或点 TMDB 搜新片", T_MICRO)
+            }
+        }
+
+        // Section 1: Instant Local Library Matches
+        if q_trimmed.len() > 0 && local_hits.len() > 0 {
+            v.row("loc_head", native.Style { justify: .Between, align: .Center, padding_top: 2.0 }) { v =>
+                v.text("lh_t", "已看过", native.Style { font_size: 13.0, weight: .Bold, color: ACCENT_GREEN })
+                v.text("lh_c", "${local_hits.len()} 部", T_MICRO)
+            }
+            let loc_limit = if local_hits.len() > 15 { 15 } else { local_hits.len() }
+            for i in 0..loc_limit {
+                let m = s.movies[local_hits[i]]
+                let uri = poster_display_uri(m)
+                let key = entry_key(m.media_type, m.tmdb_id)
+                let wdate = display_watch_date(m.watched_date, m.date_unknown)
+                let extra = if m.logs.len() > 1 {
+                    if m.media_type == "tv" { " · ${m.logs.len()} 季" } else { " · ${m.logs.len()} 刷" }
+                } else if m.media_type == "tv" && m.logs.len() == 1 && m.logs[0].season_label.len() > 0 {
+                    " · ${m.logs[0].season_label}"
+                } else {
+                    ""
+                }
+                v.row("loc_$key", native.Style {
+                    background: BG_SURFACE
+                    radius: 14.0
+                    padding: 10.0
+                    gap: 12.0
+                    border_width: 1.0
+                    border_color: ACCENT_GREEN.fade(0.32)
+                    press_scale: 0.98
+                    press_opacity: 0.85
+                }) { v =>
+                    v.on_press(.OpenDetail(m.media_type.clone(), m.tmdb_id))
+                    if uri.len() > 0 {
+                        v.image("p", uri, .Cover, native.Style { width: 52.0, height: 78.0, radius: 7.0, background: BG_ELEVATED })
+                    } else {
+                        v.col("np", native.Style { width: 52.0, height: 78.0, radius: 7.0, background: BG_ELEVATED, justify: .Center, align: .Center }) { v =>
+                            v.text("nt", "无图", T_MICRO)
+                        }
+                    }
+                    v.col("info", native.Style { flex: 1.0, gap: 4.0, justify: .Center }) { v =>
+                        v.row("trow", native.Style { justify: .Between, align: .Center, gap: 6.0 }) { v =>
+                            v.lines("t", m.title, 1, native.Style { flex: 1.0, ..T_TITLE })
+                            v.text("mt", media_label(m.media_type), native.Style { background: BG_CHIP, color: INK_SECONDARY, font_size: 10.0, weight: .Bold, padding_x: 6.0, padding_y: 2.0, radius: 5.0 })
+                        }
+                        v.text("wd", "$wdate$extra", native.Style { font_size: 13.0, weight: .Bold, color: ACCENT_GOLD })
+                        let dir_s = if m.director.len() > 0 { " · ${m.director}" } else { "" }
+                        v.lines("sub", "${m.year}$dir_s", 1, T_SUB)
+                    }
+                }
+            }
+        }
+
+        // Smart TMDB trigger when query is typed and TMDB hasn't returned results yet
+        if q_trimmed.len() > 0 && !s.searching && s.search_results.len() == 0 {
+            v.col("tmdb_cta", native.Style { padding_y: 8.0, gap: 8.0 }) { v =>
+                if local_hits.len() == 0 {
+                    v.text("no_loc", "本地片库未找到「$q_trimmed」", native.Style { text_align: .Center, ..T_SUB })
+                    v.button("go_tmdb_primary", "去 TMDB 搜索「$q_trimmed」", .StartSearch, S_BTN_PRIMARY)
+                } else {
+                    v.button("go_tmdb_more", "去 TMDB 搜更多「$q_trimmed」", .StartSearch, S_BTN_GHOST)
+                }
+            }
+        }
+
+        // Section 2: Online TMDB Results
+        if s.search_results.len() > 0 {
+            v.row("tmdb_head", native.Style { justify: .Between, align: .Center, padding_top: 6.0 }) { v =>
+                v.text("th_t", "TMDB 结果", native.Style { font_size: 13.0, weight: .Bold, color: INK_SECONDARY })
+                v.text("th_c", "${s.search_results.len()} 部", T_MICRO)
+            }
+            let limit = if s.search_results.len() > 15 { 15 } else { s.search_results.len() }
+            for i in 0..limit {
+                let item = s.search_results[i]
+                let mt = if item.media_type == "tv" { "tv" } else { "movie" }
+                let title = item_title(item)
+                let rdate = item_release_date(item)
+                let p = option_str(item.poster_path)
+                let art_ready = i >= 8 || (i < s.search_art_done.len() && s.search_art_done[i])
+                let already = find_movie_idx(s.movies, mt, item.id) is .Some(_)
+                let key = entry_key(mt, item.id)
+                v.row("sr_$key", native.Style {
+                    background: BG_SURFACE
+                    radius: 14.0
+                    padding: 12.0
+                    gap: 12.0
+                    border_width: 1.0
+                    border_color: BORDER_HAIR
+                    press_scale: 0.98
+                    press_opacity: 0.85
+                }) { v =>
+                    v.on_press(.PickSearchItem(i))
+                    if art_ready && p.len() > 0 {
+                        v.image("p", poster_remote_url(p), .Cover, native.Style { width: 66.0, height: 99.0, radius: 8.0, background: BG_ELEVATED })
+                    } else {
+                        v.col("np", native.Style { width: 66.0, height: 99.0, radius: 8.0, background: BG_ELEVATED, justify: .Center, align: .Center }) { v =>
+                            if !art_ready {
+                                v.spinner("psp", INK_MUTED)
+                            } else {
+                                v.text("nt", "无海报", T_MICRO)
+                            }
+                        }
+                    }
+                    v.col("info", native.Style { flex: 1.0, gap: 4.0 }) { v =>
+                        v.row("trow", native.Style { justify: .Between, align: .Center, gap: 6.0 }) { v =>
+                            v.text("t", title, native.Style { flex: 1.0, ..T_TITLE })
+                            v.row("tags", native.Style { gap: 4.0, align: .Center }) { v =>
+                                v.text("mt", media_label(mt), native.Style { background: BG_CHIP, color: INK_SECONDARY, font_size: 10.0, weight: .Bold, padding_x: 6.0, padding_y: 2.0, radius: 5.0 })
+                                if already {
+                                    v.text("in_lib", "已看过", native.Style { font_size: 11.0, weight: .Bold, color: ACCENT_GREEN })
+                                }
+                            }
+                        }
+                        v.text("m", "${extract_year(rdate)} · TMDB ★ ${item.vote_average}", native.Style { font_size: 12.0, weight: .Semibold, color: ACCENT_GOLD })
+                        if item.overview.len() > 0 {
+                            v.text("ov", item.overview, T_SUB)
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+// 3. EDITOR SCREEN (Mark as Watched + Date + Optional TV Season Label)
+priv fn draw_editor(s: State, mut v: native.View<Msg>) {
+    let top = v.env.top + 10.0
+    let bottom = v.env.bottom + 32.0
+    let m = s.draft.movie
+    let uri = poster_display_uri(m)
+    let mode_title = if s.draft.is_rewatch {
+        if m.media_type == "tv" { "记一季" } else { "再刷" }
+    } else if s.draft.is_editing {
+        "改记录"
+    } else {
+        "记看过"
+    }
+
+    v.col("ed_top", native.Style { padding_top: top, padding_x: 14.0, padding_bottom: 10.0, background: BG_PURE }) { v =>
+        v.row("e_bar", native.Style { justify: .Between, align: .Center }) { v =>
+            v.button("back", "← 返回", .BackFromEditor, S_BTN_GHOST)
+            v.text("e_title", mode_title, T_H2)
+            v.col("sp", native.Style { width: 62.0 }) { v => }
+        }
+    }
+
+    v.scroll("ed_scroll", native.Style { flex: 1.0, padding_x: 14.0, padding_bottom: bottom, gap: 16.0 }) { v =>
+        // Snapshot
+        v.row("snap", native.Style { background: BG_SURFACE, radius: 14.0, padding: 12.0, gap: 12.0, border_width: 1.0, border_color: BORDER_HAIR }) { v =>
+            if uri.len() > 0 {
+                v.image("p", uri, .Cover, native.Style { width: 68.0, height: 102.0, radius: 8.0, background: BG_ELEVATED })
+            }
+            v.col("sm", native.Style { flex: 1.0, gap: 4.0, justify: .Center }) { v =>
+                v.row("tr", native.Style { gap: 6.0, align: .Center }) { v =>
+                    v.text("t", m.title, native.Style { flex: 1.0, ..T_TITLE })
+                    v.text("mt", media_label(m.media_type), native.Style { background: BG_CHIP, color: INK_SECONDARY, font_size: 10.0, weight: .Bold, padding_x: 6.0, padding_y: 2.0, radius: 5.0 })
+                }
+                if m.original_title.len() > 0 && m.original_title != m.title {
+                    v.text("ot", m.original_title, T_SUB)
+                }
+                let rt_txt = if m.media_type == "tv" && m.seasons > 0 {
+                    " · ${m.seasons}季 ${m.episodes}集"
+                } else if m.runtime > 0 {
+                    " · ${m.runtime} 分钟"
+                } else {
+                    ""
+                }
+                let dir_txt = if m.director.len() > 0 { " · ${m.director}" } else { "" }
+                v.text("meta", "${m.year}$rt_txt$dir_txt", T_SUB)
+                if m.genres.len() > 0 {
+                    v.text("gen", join_tags(m.genres), T_MICRO)
+                }
+            }
+        }
+
+        // Optional Season / Arc Label for TV Series
+        if m.media_type == "tv" {
+            v.col("sec_season", S_CARD) { v =>
+                v.text("l_season", "季 / 篇名（可选）", T_TITLE)
+                v.strip("season_chips", native.Style { gap: 6.0 }, native.ScrollOptions { bars: false }) { v =>
+                    let max_s: u64 = if m.seasons > 0 && m.seasons < 12 { m.seasons.to_u64() } else { 6 }
+                    for i in 1..(max_s + 1) {
+                        let lbl = "第 $i 季"
+                        v.button("sc_$i", lbl, .EditDraftSeason(lbl.clone()), chip_style(s.draft.season_label == lbl))
+                    }
+                    v.button("sc_sp", "特别篇", .EditDraftSeason("特别篇"), chip_style(s.draft.season_label == "特别篇"))
+                }
+                v.field("season_in", s.draft.season_label, native.Field { placeholder: "例如：第 1 季、十二符咒篇（可留空）", autocorrect: false }, S_INPUT) { move t => .EditDraftSeason(move t) }
+            }
+        }
+
+        // Date mode selector: Specific Date vs Unknown Date
+        v.col("sec_date", S_CARD) { v =>
+            v.text("l_date", "观影日期", T_TITLE)
+            v.row("mode_row", native.Style { gap: 8.0 }) { v =>
+                v.button("m_known", "具体日期", .SetDateUnknown(false), native.Style { flex: 1.0, ..chip_style(!s.draft.date_unknown) })
+                v.button("m_unknown", "未知日期", .SetDateUnknown(true), native.Style { flex: 1.0, ..chip_style(s.draft.date_unknown) })
+            }
+
+            if s.draft.date_unknown {
+                v.text("unk_hint", "忘记何时观看", T_SUB)
+            } else {
+                v.row("date_edit_row", native.Style { gap: 8.0, align: .Center }) { v =>
+                    v.field("date_in", s.draft.watched_date, native.Field { placeholder: "YYYY-MM-DD", autocorrect: false, capitalize: .None }, native.Style { flex: 1.0, ..S_INPUT }) { move t => .EditDraftDate(move t) }
+                    v.button("btn_today", "今天", .SetDraftToday, S_BTN_GHOST)
+                }
+            }
+        }
+
+        v.button("save", "保存", .SaveDraft, S_BTN_PRIMARY)
+    }
+}
+
+// 4. DETAIL SCREEN (Offline Snapshot + Watch Dates & TV Season Logs)
+priv fn draw_detail(s: State, mt: str, tmdb_id: i64, mut v: native.View<Msg>) {
+    let top = v.env.top + 10.0
+    let bottom = v.env.bottom + 32.0
+    let add_label = if mt == "tv" { "+ 记一季" } else { "+ 再刷" }
+
+    v.col("det_top", native.Style { padding_top: top, padding_x: 14.0, padding_bottom: 10.0, background: BG_PURE }) { v =>
+        v.row("d_bar", native.Style { justify: .Between, align: .Center }) { v =>
+            v.button("back", "← 返回", .GoHome, S_BTN_GHOST)
+            v.row("d_acts", native.Style { gap: 8.0 }) { v =>
+                v.button("rewatch", add_label, .StartRewatchMovie(mt.clone(), tmdb_id), S_BTN_WHITE)
+                v.button("edit", "改记录", .StartEditMovie(mt.clone(), tmdb_id), S_BTN_GHOST)
+            }
+        }
+    }
+
+    match find_movie_idx(s.movies, mt, tmdb_id) {
+        .None => {
+            v.col("not_found", native.Style { flex: 1.0, justify: .Center, align: .Center }) { v =>
+                v.text("nf", "未找到该记录", T_SUB)
+            }
+        }
+        .Some(idx) => {
+            let m = s.movies[idx]
+            let uri = poster_display_uri(m)
+            let wdate = display_watch_date(m.watched_date, m.date_unknown)
+
+            v.scroll("det_scroll", native.Style { flex: 1.0, padding_x: 14.0, padding_bottom: bottom, gap: 14.0 }) { v =>
+                draw_notice_bar(s, mut v)
+
+                // Hero poster + metadata
+                v.row("hero", native.Style { gap: 14.0, align: .Start }) { v =>
+                    if uri.len() > 0 {
+                        v.image("poster", uri, .Cover, native.Style { width: 124.0, height: 186.0, radius: 12.0, background: BG_SURFACE, border_width: 1.0, border_color: BORDER_HAIR })
+                    } else {
+                        v.col("np", native.Style { width: 124.0, height: 186.0, radius: 12.0, background: BG_SURFACE, justify: .Center, align: .Center }) { v =>
+                            v.text("nt", "无海报", T_SUB)
+                        }
+                    }
+                    v.col("h_info", native.Style { flex: 1.0, gap: 6.0 }) { v =>
+                        v.row("tr", native.Style { gap: 6.0, align: .Center }) { v =>
+                            v.text("title", m.title, native.Style { flex: 1.0, ..T_H2 })
+                            v.text("mtag", media_label(m.media_type), native.Style { background: BG_CHIP, color: INK_SECONDARY, font_size: 10.0, weight: .Bold, padding_x: 7.0, padding_y: 3.0, radius: 6.0 })
+                        }
+                        if m.original_title.len() > 0 && m.original_title != m.title {
+                            v.text("orig", m.original_title, T_SUB)
+                        }
+                        v.text("watched", "看过 · $wdate", native.Style { font_size: 13.0, weight: .Bold, color: ACCENT_GOLD })
+                        let rt_txt = if m.media_type == "tv" && m.seasons > 0 {
+                            "共 ${m.seasons} 季 · ${m.episodes} 集"
+                        } else if m.runtime > 0 {
+                            "${m.runtime} 分钟"
+                        } else {
+                            "时长未知"
+                        }
+                        v.text("yr_rt", "${m.release_date} · $rt_txt", T_SUB)
+                        if m.director.len() > 0 {
+                            let role = if m.media_type == "tv" { "主创：" } else { "导演：" }
+                            v.text("dir", "$role${m.director}", T_BODY)
+                        }
+                        if m.genres.len() > 0 {
+                            v.text("gen", "类型：${join_tags(m.genres)}", T_SUB)
+                        }
+                        v.text("tmdb_r", "TMDB ★ ${m.tmdb_rating}", T_MICRO)
+                    }
+                }
+
+                // Overview
+                if m.overview.len() > 0 {
+                    v.col("ov_card", S_CARD) { v =>
+                        v.text("ov_h", "简介", T_TITLE)
+                        v.text("ov_b", m.overview, T_BODY)
+                    }
+                }
+
+                // Watch date logs (with optional TV season / arc badge)
+                v.col("logs_card", S_CARD) { v =>
+                    let log_unit = if m.media_type == "tv" { "条" } else { "次" }
+                    v.text("l_title", "观影记录（${m.logs.len()} $log_unit）", T_TITLE)
+                    if m.logs.len() == 0 {
+                        v.text("l_empty", "$wdate", T_SUB)
+                    } else {
+                        for i in 0..m.logs.len() {
+                            let log = m.logs[m.logs.len() - 1 - i]
+                            let ld = display_watch_date(log.watched_date, log.date_unknown)
+                            v.row("log_${log.id}_$i", native.Style { background: BG_ELEVATED, radius: 10.0, padding_x: 12.0, padding_y: 10.0, justify: .Between, align: .Center, gap: 8.0 }) { v =>
+                                v.row("l_left", native.Style { gap: 8.0, align: .Center, flex: 1.0 }) { v =>
+                                    if log.season_label.len() > 0 {
+                                        v.text("ls", log.season_label, native.Style {
+                                            background: BG_CHIP
+                                            color: ACCENT_GOLD
+                                            font_size: 12.0
+                                            weight: .Bold
+                                            padding_x: 8.0
+                                            padding_y: 3.0
+                                            radius: 6.0
+                                        })
+                                    }
+                                    v.text("ld", ld, native.Style { font_size: 14.0, weight: .Bold, color: INK_PRIMARY })
+                                }
+                                v.text("seq", "第 ${m.logs.len() - i} 次", T_MICRO)
+                            }
+                        }
+                    }
+                }
+
+                v.button("btn_del", "删除", .RequestDeleteMovie(mt.clone(), tmdb_id), S_BTN_DANGER)
+            }
+        }
+    }
+}
+
+// 5. REPORT SCREEN (Monthly / Yearly / All Stats + 9:16 PNG Export to Gallery)
+priv fn draw_report(s: State, mut v: native.View<Msg>) {
+    let top = v.env.top + 10.0
+    let bottom = v.env.bottom + 32.0
+    let rep = compute_report(s.movies, s.report_scope, v.clock())
+
+    v.col("rep_top", native.Style { padding_top: top, padding_x: 14.0, padding_bottom: 10.0, gap: 10.0, background: BG_PURE }) { v =>
+        v.row("r_bar", native.Style { justify: .Between, align: .Center }) { v =>
+            v.button("back", "← 返回", .GoHome, S_BTN_GHOST)
+            v.text("r_title", "报告", T_H2)
+            v.button("exp_top", if s.exporting_report { "导出中..." } else { "存长图" }, .StartExportReportImage, S_BTN_WHITE)
+        }
+
+        // Scope segmented switcher: Month / Year / All
+        v.row("scope_seg", native.Style {
+            background: BG_SURFACE
+            radius: 12.0
+            padding: 3.0
+            gap: 3.0
+            border_width: 1.0
+            border_color: BORDER_HAIR
+        }) { v =>
+            v.button("sc_month", "本月", .SetReportScope("month"), seg_style(s.report_scope == "month"))
+            v.button("sc_year", "本年", .SetReportScope("year"), seg_style(s.report_scope == "year"))
+            v.button("sc_all", "全部", .SetReportScope("all"), seg_style(s.report_scope == "all"))
+        }
+
+        draw_notice_bar(s, mut v)
+    }
+
+    if rep.total_count == 0 {
+        v.col("rep_empty", native.Style { flex: 1.0, justify: .Center, align: .Center, padding: 32.0, gap: 10.0 }) { v =>
+            v.text("re_t", "${rep.period_title}暂无记录", T_H2)
+            v.text("re_s", "切换到「全部」或先录入几部看过的电影和剧集吧。", native.Style { text_align: .Center, ..T_SUB })
+        }
+        return
+    }
+
+    let screen_w = if v.env.width > 200.0 { v.env.width } else { 390.0 }
+    let tile_w = (screen_w - 28.0 - 28.0 - 12.0) / 3.0
+    let tile_h = tile_w * 1.5
+
+    v.scroll("rep_scroll", native.Style { flex: 1.0, padding_x: 14.0, padding_bottom: bottom, gap: 14.0 }) { v =>
+        // Period header
+        v.col("rep_head", native.Style { gap: 4.0, padding_x: 2.0 }) { v =>
+            v.text("pt", rep.period_title, T_H1)
+            v.text("ps", "电影 ${rep.movie_count} 部 · 剧集 ${rep.tv_count} 部 · 累计观看 ${rep.total_watches} 次", T_SUB)
+        }
+
+        // KPI Dual Cards
+        v.row("kpi_row", native.Style { gap: 10.0 }) { v =>
+            v.col("kpi_cnt", native.Style { flex: 1.0, ..S_CARD }) { v =>
+                v.text("kl", "总计观看", T_SUB)
+                v.text("kv", "${rep.total_count} 部", native.Style { font_size: 32.0, line_height: 38.0, weight: .Bold, color: INK_PRIMARY })
+                v.text("ks", "累计 ${rep.total_watches} 次", T_MICRO)
+            }
+            v.col("kpi_dur", native.Style { flex: 1.0, ..S_CARD }) { v =>
+                v.text("dl", "累计时长", T_SUB)
+                v.text("dv", format_duration_cn(rep.total_minutes), native.Style { font_size: 22.0, line_height: 38.0, weight: .Bold, color: ACCENT_GOLD })
+                v.text("ds", "约 ${rep.total_minutes} 分钟", T_MICRO)
+            }
+        }
+
+        // Top Genres with progress bars
+        if rep.top_genres.len() > 0 {
+            v.col("gen_card", S_CARD) { v =>
+                v.text("gh", "类型分布", T_TITLE)
+                let g_limit = if rep.top_genres.len() > 6 { 6 } else { rep.top_genres.len() }
+                let max_g = if rep.top_genres[0].count > 0 { rep.top_genres[0].count } else { 1 }
+                for i in 0..g_limit {
+                    let b = rep.top_genres[i]
+                    let pct = (b.count.to_f32() / max_g.to_f32()) * 100.0
+                    let bar_color = if i == 0 { ACCENT_GOLD } else if i == 1 { ACCENT_RED } else { INK_PRIMARY }
+                    v.col("gr_$i", native.Style { gap: 5.0 }) { v =>
+                        v.row("gt", native.Style { justify: .Between, align: .Center }) { v =>
+                            v.text("gl", b.label, T_BODY)
+                            v.text("gc", "${b.count} 部", T_SUB)
+                        }
+                        v.col("track", native.Style { height: 7.0, radius: 4.0, background: BG_ELEVATED, overflow: .Hidden }) { v =>
+                            v.col("fill", native.Style { height: 7.0, width_pct: pct, radius: 4.0, background: bar_color }) { v => }
+                        }
+                    }
+                }
+            }
+        }
+
+        // Directors & Decades side by side
+        v.row("sub_stats", native.Style { gap: 10.0, align: .Start }) { v =>
+            v.col("dir_card", native.Style { flex: 1.0, ..S_CARD }) { v =>
+                v.text("dh", "高频导演 / 主创", T_TITLE)
+                if rep.top_directors.len() == 0 {
+                    v.text("de", "暂无数据", T_SUB)
+                } else {
+                    let d_limit = if rep.top_directors.len() > 5 { 5 } else { rep.top_directors.len() }
+                    for i in 0..d_limit {
+                        let d = rep.top_directors[i]
+                        v.row("dr_$i", native.Style { justify: .Between, align: .Center, gap: 4.0 }) { v =>
+                            v.text("dn", d.label, native.Style { flex: 1.0, ..T_SUB })
+                            v.text("dc", "${d.count}部", native.Style { font_size: 12.0, weight: .Bold, color: ACCENT_GOLD })
+                        }
+                    }
+                }
+            }
+
+            v.col("dec_card", native.Style { flex: 1.0, ..S_CARD }) { v =>
+                v.text("eh", "年代分布", T_TITLE)
+                if rep.top_decades.len() == 0 {
+                    v.text("ee", "暂无数据", T_SUB)
+                } else {
+                    let e_limit = if rep.top_decades.len() > 5 { 5 } else { rep.top_decades.len() }
+                    for i in 0..e_limit {
+                        let e = rep.top_decades[i]
+                        v.row("er_$i", native.Style { justify: .Between, align: .Center }) { v =>
+                            v.text("en", e.label, T_SUB)
+                            v.text("ec", "${e.count}部", native.Style { font_size: 12.0, weight: .Bold, color: INK_PRIMARY })
+                        }
+                    }
+                }
+            }
+        }
+
+        // Featured Posters Preview
+        if rep.posters.len() > 0 {
+            v.col("wall_card", S_CARD) { v =>
+                v.text("wh", "精选海报墙", T_TITLE)
+                let pn = rep.posters.len()
+                let rows = (pn + 2) / 3
+                for r in 0..rows {
+                    let start = r * 3
+                    v.row("pr_$r", native.Style { gap: 6.0 }) { v =>
+                        for c in 0..3 {
+                            let idx = start + c
+                            if idx < pn {
+                                let p = rep.posters[idx]
+                                v.image("pi_$idx", p.display_uri, .Cover, native.Style { width: tile_w, height: tile_h, radius: 8.0, background: BG_ELEVATED })
+                            } else {
+                                v.col("ps_${r}_$c", native.Style { width: tile_w, height: tile_h }) { v => }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+// 6. SETTINGS & LOCAL JSON BACKUP SCREEN
+priv fn draw_settings(s: State, mut v: native.View<Msg>) {
+    let top = v.env.top + 10.0
+    let bottom = v.env.bottom + 32.0
+    let movie_count: u64 = 0
+    let tv_count: u64 = 0
+    let total_logs: u64 = 0
+    for m in s.movies {
+        if m.media_type == "tv" { tv_count += 1 } else { movie_count += 1 }
+        total_logs += if m.logs.len() > 0 { m.logs.len() } else { 1 }
+    }
+
+    v.col("set_top", native.Style { padding_top: top, padding_x: 14.0, padding_bottom: 10.0, background: BG_PURE }) { v =>
+        v.row("set_bar", native.Style { justify: .Between, align: .Center }) { v =>
+            v.button("back", "← 返回", .GoHome, S_BTN_GHOST)
+            v.text("set_title", "设置", T_H2)
+            v.col("sp", native.Style { width: 62.0 }) { v => }
+        }
+    }
+
+    v.scroll("set_scroll", native.Style { flex: 1.0, padding_x: 14.0, padding_bottom: bottom, gap: 14.0 }) { v =>
+        draw_notice_bar(s, mut v)
+
+        v.col("stat_card", S_CARD) { v =>
+            v.text("st_h", "片库", T_TITLE)
+            v.text("st_b", "电影 $movie_count · 剧集 $tv_count · 共 $total_logs 次", T_SUB)
+        }
+
+        v.col("tmdb_card", S_CARD) { v =>
+            v.text("t_h", "TMDB", T_TITLE)
+            v.field("key_in", s.api_key, native.Field { placeholder: "API Key", secure: true, autocorrect: false, capitalize: .None }, S_INPUT) { move t => .EditApiKey(move t) }
+            v.field("proxy_in", s.proxy_host, native.Field { placeholder: "自定义代理域名（可选）", autocorrect: false, capitalize: .None }, S_INPUT) { move t => .EditProxyHost(move t) }
+            v.button("save_cfg", "保存", .SaveSettings, S_BTN_WHITE)
+        }
+
+        v.col("bak_card", S_CARD) { v =>
+            v.text("b_h", "备份", T_TITLE)
+            v.text("b_sub", "本地 JSON 导入与导出", T_SUB)
+            v.row("b_row", native.Style { gap: 10.0 }) { v =>
+                v.button("btn_exp", if s.exporting { "导出中..." } else { "导出" }, .StartExportJson, native.Style { flex: 1.0, ..S_BTN_PRIMARY })
+                v.button("btn_imp", if s.importing { "读取中..." } else { "导入" }, .StartImportJson, native.Style { flex: 1.0, ..S_BTN_WHITE })
+            }
+        }
+
+        v.col("about_card", native.Style { padding_x: 4.0, padding_top: 8.0, gap: 4.0 }) { v =>
+            v.text("ab_ver", "Just Seen · $APP_VERSION", native.Style { font_size: 12.0, weight: .Semibold, color: INK_MUTED })
+            v.text("ab_tmdb_cn", "本应用使用 TMDB API，但未获得 TMDB 的认可或认证。", native.Style { font_size: 11.0, line_height: 16.0, color: INK_MUTED })
+            v.text("ab_tmdb_en", "This product uses the TMDB API but is not endorsed or certified by TMDB.", native.Style { font_size: 11.0, line_height: 16.0, color: INK_MUTED })
+        }
+    }
+}

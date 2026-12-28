@@ -1,0 +1,41 @@
+name: Bug Report
+description: Report a crash, rendering glitch, or unexpected behavior
+title: "[Bug]: "
+labels: ["bug"]
+body:
+  - type: textarea
+    id: summary
+    attributes:
+      label: What happened?
+      description: Describe the problem clearly and concisely.
+    validations:
+      required: true
+  - type: textarea
+    id: steps
+    attributes:
+      label: Steps to reproduce
+      placeholder: |
+        1. Open Just Seen
+        2. Tap ...
+        3. See error
+    validations:
+      required: true
+  - type: input
+    id: version
+    attributes:
+      label: App version (UTC)
+      description: Found at the bottom of the Settings screen (e.g. 2026.12.28-0547Z).
+    validations:
+      required: true
+  - type: input
+    id: device
+    attributes:
+      label: Device & Android version
+      placeholder: "e.g. OnePlus 13 / Android 16"
+    validations:
+      required: true
+  - type: textarea
+    id: extra
+    attributes:
+      label: Additional context / screenshots
+      description: Please remove your personal TMDB API key before sharing any screenshots or logs.

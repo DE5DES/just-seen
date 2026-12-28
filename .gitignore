@@ -1,0 +1,33 @@
+node_modules/
+
+# Expo
+.expo/
+dist/
+expo-env.d.ts
+
+# Blood
+.blood/
+.blood-native/
+workspace.blood
+
+# Generated native projects (reproduced via `npx expo prebuild`)
+/ios
+/android
+
+# Signing keys & local secrets
+*.keystore
+*.jks
+*.p8
+*.p12
+*.key
+*.mobileprovision
+keystore.properties
+.env
+.env*.local
+
+# Build outputs
+*.apk
+*.aab
+
+.DS_Store
+npm-debug.*
