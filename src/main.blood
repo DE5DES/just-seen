@@ -17,8 +17,7 @@ pub fn display_watch_date(date: str, unknown: bool) -> str {
     if unknown || date.trim().len() == 0 { "未知日期" } else { date.clone() }
 }
 
-priv fn movie_matches_query(m: MovieEntry, raw_q: str) -> bool {
-    let q = to_ascii_lower(raw_q.trim())
+priv fn movie_matches_token(m: MovieEntry, q: str) -> bool {
     if q.len() == 0 { return true }
     if contains_ci(m.title, q) { return true }
     if contains_ci(m.original_title, q) { return true }
@@ -34,6 +33,26 @@ priv fn movie_matches_query(m: MovieEntry, raw_q: str) -> bool {
         if log.season_label.len() > 0 && contains_ci(log.season_label, q) { return true }
     }
     false
+}
+
+// Match full query first, then fall back to space-separated AND tokens (e.g. "沙丘 2021", "诺兰 剧情").
+priv fn movie_matches_query(m: MovieEntry, raw_q: str) -> bool {
+    let q = to_ascii_lower(raw_q.trim())
+    if q.len() == 0 { return true }
+    if movie_matches_token(m, q) { return true }
+    let n = q.len()
+    let start: u64 = 0
+    let tokens: u64 = 0
+    while start < n {
+        while start < n && (q.byte(start) == ' ' || q.byte(start) == '\t') { start += 1 }
+        if start >= n { break }
+        let end = start
+        while end < n && q.byte(end) != ' ' && q.byte(end) != '\t' { end += 1 }
+        tokens += 1
+        if !movie_matches_token(m, q[start..end]) { return false }
+        start = end
+    }
+    tokens > 1
 }
 
 priv fn movie_before(a: MovieEntry, b: MovieEntry) -> bool {
@@ -182,6 +201,18 @@ priv fn clear_notice_now(mut s: State) {
     s.notice_seq += 1
 }
 
+priv fn clear_search_fields(mut s: State) {
+    s.search_query = ""
+    s.search_submitted_query = ""
+    s.search_completed = false
+    s.searching = false
+    s.search_lang_idx = 0
+    s.search_active_lang = ""
+    s.search_results = []
+    s.search_art_done = []
+    s.fetching_detail = false
+}
+
 // --- State Machine ---
 
 pub fn on(mut s: State, move msg: Msg, mut cmds: native.Cmds<Msg>) {
@@ -208,17 +239,25 @@ pub fn on(mut s: State, move msg: Msg, mut cmds: native.Cmds<Msg>) {
         // Navigation & Android gesture back (with subtle native layout animation)
         .GoHome => {
             cmds.animate()
+            if s.screen is .Search {
+                cmds.blur()
+                clear_search_fields(mut s)
+                clear_notice_now(mut s)
+            } else {
+                s.searching = false
+                s.fetching_detail = false
+            }
             s.screen = .Home
-            s.searching = false
-            s.fetching_detail = false
         }
         .OpenSearch => {
             cmds.animate()
-            s.screen = .Search
+            clear_search_fields(mut s)
             clear_notice_now(mut s)
+            s.screen = .Search
         }
         .OpenDetail(mt, tmdb_id) => {
             cmds.animate()
+            if s.screen is .Search { cmds.blur() }
             s.screen = .Detail(move mt, tmdb_id)
             clear_notice_now(mut s)
         }
@@ -234,9 +273,12 @@ pub fn on(mut s: State, move msg: Msg, mut cmds: native.Cmds<Msg>) {
         }
         .BackFromEditor => {
             cmds.animate()
+            cmds.blur()
+            clear_notice_now(mut s)
             if s.draft.is_editing || s.draft.is_rewatch {
                 s.screen = .Detail(s.draft.movie.media_type.clone(), s.draft.movie.tmdb_id)
             } else {
+                // Returning from Editor to Search keeps prior search query & results for quick re-picking
                 s.screen = .Search
             }
         }
@@ -245,6 +287,8 @@ pub fn on(mut s: State, move msg: Msg, mut cmds: native.Cmds<Msg>) {
             match s.screen {
                 .Home => {}
                 .Editor => {
+                    cmds.blur()
+                    clear_notice_now(mut s)
                     if s.draft.is_editing || s.draft.is_rewatch {
                         s.screen = .Detail(s.draft.movie.media_type.clone(), s.draft.movie.tmdb_id)
                     } else {
@@ -252,9 +296,10 @@ pub fn on(mut s: State, move msg: Msg, mut cmds: native.Cmds<Msg>) {
                     }
                 }
                 .Search => {
+                    cmds.blur()
+                    clear_search_fields(mut s)
+                    clear_notice_now(mut s)
                     s.screen = .Home
-                    s.searching = false
-                    s.fetching_detail = false
                 }
                 .Detail(_, _) => { s.screen = .Home }
                 .Report => { s.screen = .Home }
@@ -345,39 +390,59 @@ pub fn on(mut s: State, move msg: Msg, mut cmds: native.Cmds<Msg>) {
         // Unified Search (local library + online TMDB)
         .EditSearchQuery(q) => {
             s.search_query = move q
-            if s.search_query.trim().len() == 0 {
+            let trimmed = s.search_query.trim()
+            if trimmed.len() == 0 {
+                s.searching = false
+                s.fetching_detail = false
+                s.search_submitted_query = ""
+                s.search_completed = false
+                s.search_results = []
+                s.search_art_done = []
+                clear_notice_now(mut s)
+            } else if trimmed != s.search_submitted_query {
+                if s.searching {
+                    s.searching = false
+                    clear_notice_now(mut s)
+                }
+                s.search_completed = false
                 s.search_results = []
                 s.search_art_done = []
             }
         }
         .ClearSearchQuery => {
             cmds.animate()
-            s.search_query = ""
-            s.search_results = []
-            s.search_art_done = []
-            s.searching = false
+            clear_search_fields(mut s)
+            clear_notice_now(mut s)
+            cmds.haptic(.Light)
         }
         .StartSearch => {
+            if s.searching { return }
             if s.api_key.trim().len() == 0 {
                 show_notice(mut s, mut cmds, "请先在设置填写 API Key", true)
                 cmds.haptic(.Warning)
                 return
             }
-            if s.search_query.trim().len() == 0 {
+            let trimmed = s.search_query.trim().clone()
+            if trimmed.len() == 0 {
                 show_notice(mut s, mut cmds, "请输入片名", true)
                 return
             }
             cmds.blur()
             s.searching = true
+            s.fetching_detail = false
+            s.search_submitted_query = move trimmed
+            s.search_completed = false
             s.search_lang_idx = 0
             s.search_req_id += 1
             s.search_results = []
             s.search_art_done = []
-            s.notice = "搜索中..."
+            clear_notice_now(mut s)
         }
-        .SearchReply(ok, status, body) => {
+        .SearchReply(req_id, ok, status, body) => {
+            if req_id != s.search_req_id || !s.searching { return }
             if !ok {
                 s.searching = false
+                s.search_completed = true
                 show_notice(mut s, mut cmds, "搜索失败（HTTP $status）", true)
                 cmds.haptic(.Error)
                 return
@@ -385,11 +450,12 @@ pub fn on(mut s: State, move msg: Msg, mut cmds: native.Cmds<Msg>) {
             let parsed = std.json.decode<TmdbMultiResponse>(body) catch {
                 _ => {
                     s.searching = false
+                    s.search_completed = true
                     show_notice(mut s, mut cmds, "数据解析失败", true)
                     return
                 }
             }
-            let (_, year_filter) = split_query_year(s.search_query)
+            let (_, year_filter) = split_query_year(s.search_submitted_query)
             let filtered: Vec<TmdbMultiItem> = []
             for item in parsed.results {
                 if item.media_type != "movie" && item.media_type != "tv" { continue }
@@ -409,11 +475,11 @@ pub fn on(mut s: State, move msg: Msg, mut cmds: native.Cmds<Msg>) {
             if filtered.len() == 0 && s.search_lang_idx < 2 {
                 s.search_lang_idx += 1
                 s.search_req_id += 1
-                s.notice = "搜索中..."
                 return
             }
             cmds.animate()
             s.searching = false
+            s.search_completed = true
             s.search_active_lang = lang_code(s.search_lang_idx)
             let flags: Vec<bool> = []
             for _ in 0..filtered.len() { flags.push(false) }
@@ -440,6 +506,7 @@ pub fn on(mut s: State, move msg: Msg, mut cmds: native.Cmds<Msg>) {
             if idx >= s.search_results.len() { return }
             let item = s.search_results[idx]
             let mt = if item.media_type == "tv" { "tv" } else { "movie" }
+            if s.fetching_detail && s.detail_tmdb_id == item.id && s.detail_media_type == mt { return }
             let rdate = item_release_date(item)
             s.detail_partial = MovieEntry {
                 media_type: mt.clone()
@@ -457,16 +524,17 @@ pub fn on(mut s: State, move msg: Msg, mut cmds: native.Cmds<Msg>) {
             s.detail_tmdb_id = item.id
             s.detail_lang_idx = 0
             s.detail_req_id += 1
-            s.notice = "加载中..."
+            clear_notice_now(mut s)
         }
-        .DetailReply(ok, status, body) => {
+        .DetailReply(req_id, ok, status, body) => {
+            if req_id != s.detail_req_id || !s.fetching_detail { return }
             if !ok {
                 s.fetching_detail = false
                 let today = format_today(cmds.clock())
                 let partial = s.detail_partial.clone()
                 cmds.animate()
                 open_editor_for_movie(mut s, move partial, today, false, false)
-                s.notice = "详情拉取受限（HTTP $status），已使用基础资料"
+                show_notice(mut s, mut cmds, "详情拉取受限（HTTP $status），已使用基础资料", true)
                 return
             }
             let detail = std.json.decode<TmdbDetailResponse>(body) catch {
@@ -534,13 +602,11 @@ pub fn on(mut s: State, move msg: Msg, mut cmds: native.Cmds<Msg>) {
             if needs_text_fallback {
                 s.detail_lang_idx += 1
                 s.detail_req_id += 1
-                let next_lang = lang_code(s.detail_lang_idx)
-                s.notice = "补全中文简介，回退 $next_lang..."
                 return
             }
 
             s.fetching_detail = false
-            s.notice = ""
+            clear_notice_now(mut s)
             let today = format_today(cmds.clock())
             let partial = s.detail_partial.clone()
             cmds.animate()
@@ -658,6 +724,7 @@ pub fn on(mut s: State, move msg: Msg, mut cmds: native.Cmds<Msg>) {
                 }
             }
             save_movies(s, mut cmds)
+            clear_search_fields(mut s)
             cmds.haptic(.Success)
             cmds.animate()
             s.screen = .Detail(move mt, tmdb_id)
@@ -853,10 +920,11 @@ pub fn draw(s: State, mut v: native.View<Msg>) {
 
     // TMDB network tasks
     if s.searching {
+        let rid = s.search_req_id
         let req = build_search_request(s)
-        v.fetch("search_${s.search_req_id}", req) { move r => .SearchReply(r.ok, r.status, move r.body) }
+        v.fetch("search_$rid", req) { move r => .SearchReply(rid, r.ok, r.status, move r.body) }
     }
-    // Parallel textless art-poster upgrade for search results (keeps whole app poster aesthetic unified)
+    // Parallel original-language poster upgrade for search results (keeps whole app poster aesthetic unified)
     if s.screen is .Search && !s.searching && s.search_results.len() > 0 {
         let art_limit = if s.search_results.len() > 8 { 8 } else { s.search_results.len() }
         for i in 0..art_limit {
@@ -871,8 +939,9 @@ pub fn draw(s: State, mut v: native.View<Msg>) {
         }
     }
     if s.fetching_detail {
+        let did = s.detail_req_id
         let req = build_detail_request(s)
-        v.fetch("detail_${s.detail_req_id}", req) { move r => .DetailReply(r.ok, r.status, move r.body) }
+        v.fetch("detail_$did", req) { move r => .DetailReply(did, r.ok, r.status, move r.body) }
     }
 
     // Background offline poster caching (4 downloads in flight)
@@ -1318,7 +1387,7 @@ priv fn draw_search(s: State, mut v: native.View<Msg>) {
         v.row("s_row", native.Style { gap: 8.0, align: .Center }) { v =>
             v.field("q_input", s.search_query, native.Field { placeholder: "搜已看记录，或去 TMDB 记新片", return_key: .Search, autofocus: true }, native.Style { flex: 1.0, ..S_INPUT }) { move t => .EditSearchQuery(move t) }
             v.on_submit(.StartSearch)
-            if q_trimmed.len() > 0 {
+            if s.search_query.len() > 0 {
                 v.button("clr", "清空", .ClearSearchQuery, S_BTN_GHOST)
             }
             v.button("go", if s.searching { "..." } else { "TMDB" }, .StartSearch, S_BTN_PRIMARY)
@@ -1327,6 +1396,13 @@ priv fn draw_search(s: State, mut v: native.View<Msg>) {
     }
 
     v.scroll("search_scroll", native.Style { flex: 1.0, padding_x: 14.0, padding_bottom: bottom, gap: 10.0 }) { v =>
+        if s.searching {
+            v.row("loading_search", native.Style { justify: .Center, align: .Center, padding: 20.0, gap: 10.0 }) { v =>
+                v.spinner("ssp", ACCENT_GOLD)
+                v.text("slt", "搜索 TMDB 中...", T_SUB)
+            }
+        }
+
         if s.fetching_detail {
             v.row("loading_detail", native.Style { justify: .Center, align: .Center, padding: 20.0, gap: 10.0 }) { v =>
                 v.spinner("sp", ACCENT_GOLD)
@@ -1334,7 +1410,7 @@ priv fn draw_search(s: State, mut v: native.View<Msg>) {
             }
         }
 
-        if q_trimmed.len() == 0 && s.search_results.len() == 0 {
+        if q_trimmed.len() == 0 && !s.searching && s.search_results.len() == 0 {
             v.col("s_hint", native.Style { padding_y: 36.0, align: .Center, gap: 6.0 }) { v =>
                 v.text("sh1", "输入片名、导演或日期", T_SUB)
                 v.text("sh2", "优先匹配本地已看记录，按回车或点 TMDB 搜新片", T_MICRO)
@@ -1343,9 +1419,10 @@ priv fn draw_search(s: State, mut v: native.View<Msg>) {
 
         // Section 1: Instant Local Library Matches
         if q_trimmed.len() > 0 && local_hits.len() > 0 {
+            let loc_count_label = if local_hits.len() > 15 { "前 15 / ${local_hits.len()} 部" } else { "${local_hits.len()} 部" }
             v.row("loc_head", native.Style { justify: .Between, align: .Center, padding_top: 2.0 }) { v =>
                 v.text("lh_t", "已看过", native.Style { font_size: 13.0, weight: .Bold, color: ACCENT_GREEN })
-                v.text("lh_c", "${local_hits.len()} 部", T_MICRO)
+                v.text("lh_c", loc_count_label, T_MICRO)
             }
             let loc_limit = if local_hits.len() > 15 { 15 } else { local_hits.len() }
             for i in 0..loc_limit {
@@ -1391,10 +1468,14 @@ priv fn draw_search(s: State, mut v: native.View<Msg>) {
             }
         }
 
-        // Smart TMDB trigger when query is typed and TMDB hasn't returned results yet
+        // Smart TMDB trigger when query is typed and TMDB hasn't returned results
         if q_trimmed.len() > 0 && !s.searching && s.search_results.len() == 0 {
+            let searched_same = s.search_completed && s.search_submitted_query == q_trimmed
             v.col("tmdb_cta", native.Style { padding_y: 8.0, gap: 8.0 }) { v =>
-                if local_hits.len() == 0 {
+                if searched_same {
+                    v.text("no_tmdb", "TMDB 未找到「$q_trimmed」", native.Style { text_align: .Center, ..T_SUB })
+                    v.button("retry_tmdb", "重新搜索", .StartSearch, S_BTN_GHOST)
+                } else if local_hits.len() == 0 {
                     v.text("no_loc", "本地片库未找到「$q_trimmed」", native.Style { text_align: .Center, ..T_SUB })
                     v.button("go_tmdb_primary", "去 TMDB 搜索「$q_trimmed」", .StartSearch, S_BTN_PRIMARY)
                 } else {

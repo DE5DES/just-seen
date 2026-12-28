@@ -60,7 +60,8 @@ pub fn url_encode(raw: str) -> str {
 
 priv fn hex_upper(n: u8) -> u8 { if n < 10 { '0' + n } else { 'A' + (n - 10) } }
 
-// Split trailing 4-digit year from query, e.g. "沙丘 2021" -> ("沙丘", "2021")
+// Split trailing 4-digit release year (1880..=2035) from query, e.g. "沙丘 2021" -> ("沙丘", "2021").
+// Sci-fi titles like "银翼杀手 2049" or "赛博朋克 2077" stay intact.
 pub fn split_query_year(raw: str) -> (str, str) {
     let trimmed = raw.trim()
     if trimmed.len() < 6 { return (trimmed.clone(), "") }
@@ -71,11 +72,13 @@ pub fn split_query_year(raw: str) -> (str, str) {
     let y1 = trimmed.byte(n - 3)
     let y2 = trimmed.byte(n - 2)
     let y3 = trimmed.byte(n - 1)
-    let is_year = (y0 == '1' || y0 == '2')
+    let all_digits = (y0 >= '0' && y0 <= '9')
         && (y1 >= '0' && y1 <= '9')
         && (y2 >= '0' && y2 <= '9')
         && (y3 >= '0' && y3 <= '9')
-    if !is_year { return (trimmed.clone(), "") }
+    if !all_digits { return (trimmed.clone(), "") }
+    let yr = (y0 - '0').to_i64() * 1000 + (y1 - '0').to_i64() * 100 + (y2 - '0').to_i64() * 10 + (y3 - '0').to_i64()
+    if yr < 1880 || yr > 2035 { return (trimmed.clone(), "") }
     let title_part = trimmed[0..(n - 5)].trim().clone()
     let year_part = trimmed[(n - 4)..n].clone()
     if title_part.len() == 0 { (trimmed.clone(), "") } else { (title_part, year_part) }
@@ -112,7 +115,8 @@ pub fn build_tmdb_request(api_key: str, proxy_host: str, path_and_query: str) ->
 
 // Multi-search covers both movies and TV series
 pub fn build_search_request(s: State) -> native.Request {
-    let (q_text, _year) = split_query_year(s.search_query)
+    let raw = if s.search_submitted_query.len() > 0 { s.search_submitted_query } else { s.search_query }
+    let (q_text, _year) = split_query_year(raw)
     let q = url_encode(q_text)
     let lang = lang_code(s.search_lang_idx)
     build_tmdb_request(s.api_key, s.proxy_host, "/3/search/multi?query=$q&language=$lang&include_adult=false&page=1")

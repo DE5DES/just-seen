@@ -4,6 +4,15 @@ test "split_query_year extracts trailing 4-digit year" {
     let (q1, y1) = split_query_year("沙丘 2021")
     assert q1 == "沙丘"
     assert y1 == "2021"
+
+    // Sci-fi titles with futuristic years stay intact
+    let (q2, y2) = split_query_year("银翼杀手 2049")
+    assert q2 == "银翼杀手 2049"
+    assert y2 == ""
+
+    let (q3, y3) = split_query_year("2012")
+    assert q3 == "2012"
+    assert y3 == ""
 }
 
 test "pick_best_poster: original country/language first, refined quality" {
@@ -183,4 +192,93 @@ test "report computes monthly, yearly, all stats and triggers 9:16 export" {
     t.wait(400.0)
     assert t.app.state.notice == ""
     assert t.app.state.notice_leaving == false
+}
+
+test "search resets on back/reopen, preserves on editor back, clears stale results on edit and supports multi-token local search" {
+    let existing = MovieEntry {
+        media_type: "movie"
+        tmdb_id: 438631
+        title: "沙丘"
+        original_title: "Dune"
+        year: "2021"
+        director: "丹尼斯·维伦纽瓦"
+        genres: ["科幻", "冒险"]
+        watched_date: "2026-08-10"
+        logs: [WatchLog { id: 1, watched_date: "2026-08-10" }]
+    }
+    let init = State { movies_loaded: true, config_loaded: true, api_key: "test_key_123", movies: [existing] }
+    let t = native.Test.open<State, Msg>(init, draw, on)
+
+    // 1. Multi-token local search matches across fields ("沙丘 2021", "丹尼斯 科幻")
+    t.tap("root/home_layer/home_top/bar/actions/btn_search")
+    t.type_text("root/sub_layer/search_top/s_row/q_input", "沙丘 2021")
+    assert local_search_indices(t.app.state).len() == 1
+    t.type_text("root/sub_layer/search_top/s_row/q_input", "丹尼斯 科幻")
+    assert local_search_indices(t.app.state).len() == 1
+    t.type_text("root/sub_layer/search_top/s_row/q_input", "沙丘 1984")
+    assert local_search_indices(t.app.state).len() == 0
+
+    // 2. TMDB search, then edit query -> stale TMDB results clear immediately
+    t.type_text("root/sub_layer/search_top/s_row/q_input", "沙丘")
+    t.tap("root/sub_layer/search_top/s_row/go")
+    assert t.app.state.searching == true
+    t.reply("http", 200, "{\"results\":[{\"id\":693134,\"media_type\":\"movie\",\"original_language\":\"en\",\"title\":\"沙丘2\",\"original_title\":\"Dune: Part Two\",\"release_date\":\"2024-02-27\",\"overview\":\"保罗·厄崔迪\",\"poster_path\":\"/d2.jpg\",\"vote_average\":8.2}]}")
+    assert t.app.state.searching == false
+    assert t.app.state.search_results.len() == 1
+    assert t.app.state.search_completed == true
+    assert t.app.state.search_submitted_query == "沙丘"
+
+    // Editing query to another movie clears old TMDB results immediately
+    t.type_text("root/sub_layer/search_top/s_row/q_input", "奥本海默")
+    assert t.app.state.search_results.len() == 0
+    assert t.app.state.search_completed == false
+
+    // 3. Re-search, pick item -> Editor -> BackFromEditor KEEPS query & results, then Clear wipes both
+    t.type_text("root/sub_layer/search_top/s_row/q_input", "沙丘2")
+    t.tap("root/sub_layer/search_top/s_row/go")
+    t.reply("http", 200, "{\"results\":[{\"id\":693134,\"media_type\":\"movie\",\"original_language\":\"en\",\"title\":\"沙丘2\",\"original_title\":\"Dune: Part Two\",\"release_date\":\"2024-02-27\",\"overview\":\"保罗\",\"poster_path\":\"/d2.jpg\",\"vote_average\":8.2}]}")
+    t.reply("http", 200, "{\"posters\":[]}")
+    t.tap("root/sub_layer/search_scroll/sr_movie_693134")
+    t.reply("http", 200, "{\"id\":693134,\"title\":\"沙丘2\",\"original_title\":\"Dune: Part Two\",\"release_date\":\"2024-02-27\",\"runtime\":166,\"overview\":\"保罗\",\"poster_path\":\"/d2.jpg\",\"vote_average\":8.2,\"genres\":[{\"id\":878,\"name\":\"科幻\"}]}")
+    assert t.app.state.screen is .Editor
+
+    // Back from Editor -> Search preserves query and results
+    t.tap("root/sub_layer/ed_top/e_bar/back")
+    assert t.app.state.screen is .Search
+    assert t.app.state.search_query == "沙丘2"
+    assert t.app.state.search_results.len() == 1
+    assert t.prop("root/sub_layer/search_top/s_row/q_input", "text") == "沙丘2"
+
+    // Tapping Clear right after remounting Search clears state AND syncs Fabric ShadowNode text prop to ""
+    t.tap("root/sub_layer/search_top/s_row/clr")
+    assert t.app.state.search_query == ""
+    assert t.app.state.search_results.len() == 0
+    assert t.app.state.searching == false
+    assert t.prop("root/sub_layer/search_top/s_row/q_input", "text") == ""
+
+    // Normal typing must NOT mutate Fabric ShadowNode text prop (preserves Android IME composition)
+    t.type_text("root/sub_layer/search_top/s_row/q_input", "沙丘2")
+    assert t.prop("root/sub_layer/search_top/s_row/q_input", "text") == ""
+
+    // 4. HardwareBack & top-left Back from Search to Home both clear query, results and searching state
+    t.tap("root/sub_layer/search_top/s_row/go")
+    assert t.app.state.searching == true
+    t.emit("movieHost", "hardwareBack", "back")
+    assert t.app.state.screen is .Home
+    assert t.app.state.search_query == ""
+    assert t.app.state.search_results.len() == 0
+    assert t.app.state.searching == false
+    assert t.app.state.notice == ""
+
+    // Re-opening Search starts completely clean
+    t.tap("root/home_layer/home_top/bar/actions/btn_search")
+    assert t.app.state.search_query == ""
+    assert t.app.state.search_results.len() == 0
+
+    // Top-left back button also clears everything
+    t.type_text("root/sub_layer/search_top/s_row/q_input", "沙丘")
+    t.tap("root/sub_layer/search_top/s_bar/back")
+    assert t.app.state.screen is .Home
+    assert t.app.state.search_query == ""
+    assert t.app.state.search_results.len() == 0
 }

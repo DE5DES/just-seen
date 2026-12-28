@@ -3,6 +3,20 @@
 All notable changes to **Just Seen** are documented in this file.  
 This project uses UTC Calendar Versioning (`YYYY.MM.DD-HHMMZ`).
 
+## [2026.12.28-1540Z]
+
+### Fixed
+- Reset search query, TMDB results, pending requests, and toast notices cleanly when leaving the Search screen back to Home (via top-left Back or Android gesture back) or entering Search fresh from Home.
+- Fixed Android `AndroidTextInput` programmatic text-clearing snapback bug in `blood-native` (`F_FIELD_SYNC` + selection reset on clear) so tapping **清空** (or editor quick-fill buttons like **今天** / season chips) always updates the native input without disrupting IME composition during typing.
+- Cleared stale TMDB results and cancelled in-flight searches immediately when editing the search query.
+- Added request ID guards and duplicate-request prevention for TMDB search and detail fetches, and unified toast lifecycle to prevent stale loading notices from leaking across screens.
+
+### Improved
+- Preserved previous search query and results when navigating back from the Editor screen to Search for quick re-picking.
+- Added multi-keyword space-separated AND matching to local library search (e.g. `沙丘 2021`).
+- Restricted trailing year extraction in TMDB search to realistic release years (`1880..=2035`) so sci-fi titles like `银翼杀手 2049` stay intact.
+- Added an inline loading spinner while searching TMDB and distinct empty-result feedback (`TMDB 未找到` + retry).
+
 ## [2026.12.28-0547Z]
 
 ### Added
