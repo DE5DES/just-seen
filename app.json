@@ -2,7 +2,7 @@
   "expo": {
     "name": "Just Seen",
     "slug": "just-seen",
-    "version": "2026.12.28-1540Z",
+    "version": "2026.12.28-1552Z",
     "scheme": "justseen",
     "platforms": [
       "ios",
@@ -21,7 +21,7 @@
     },
     "android": {
       "package": "com.de5des.justseen",
-      "versionCode": 29974540,
+      "versionCode": 29974552,
       "adaptiveIcon": {
         "backgroundColor": "#000000",
         "foregroundImage": "./assets/android-icon-foreground.png",

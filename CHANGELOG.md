@@ -3,6 +3,11 @@
 All notable changes to **Just Seen** are documented in this file.  
 This project uses UTC Calendar Versioning (`YYYY.MM.DD-HHMMZ`).
 
+## [2026.12.28-1552Z]
+
+### Fixed
+- Track `src/**/*.blood` and `blood-native/blood/**/*.blood` as Gradle inputs for `createBundleReleaseJsAndAssets` in `plugins/withJustSeenAndroid.js` so incremental release builds never leave a stale JS `source.hash` (which would cause `blood-native` to fall back from native ARM64 `libbloodapp.so` to JS mode).
+
 ## [2026.12.28-1540Z]
 
 ### Fixed

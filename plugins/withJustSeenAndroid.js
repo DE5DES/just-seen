@@ -120,6 +120,24 @@ function withJustSeenAndroid(config) {
     return modConfig
   })
 
+  // 6. Ensure Gradle always re-bundles JS when any .blood source changes so native.hash === source.hash
+  config = withAppBuildGradle(config, (modConfig) => {
+    let contents = modConfig.modResults.contents
+    if (!contents.includes('bloodSourceInputs')) {
+      contents = `${contents.trimEnd()}
+
+// Track Blood source files so createBundleReleaseJsAndAssets never serves a stale source.hash
+tasks.matching { it.name == 'createBundleReleaseJsAndAssets' }.configureEach { task ->
+    def bloodSourceInputs = fileTree(dir: file('../../src'), includes: ['**/*.blood'])
+    def nativeBloodInputs = fileTree(dir: file('../../node_modules/blood-native/blood'), includes: ['**/*.blood'])
+    task.inputs.files(bloodSourceInputs, nativeBloodInputs)
+}
+`
+      modConfig.modResults.contents = contents
+    }
+    return modConfig
+  })
+
   return config
 }
 
