@@ -87,7 +87,7 @@ test "tv series search, genre filter, local search by date and hardware back" {
     assert t.app.state.search_results[0].poster_path == .Some("/bb_en.jpg")
 
     // Pick TV series -> fetch tv detail
-    t.tap("root/sub_layer/search_scroll/sr_tv_1396")
+    t.tap("root/sub_layer/search_body/search_scroll/sr_tv_1396")
     t.reply("http", 200, "{\"id\":1396,\"name\":\"绝命毒师\",\"original_name\":\"Breaking Bad\",\"first_air_date\":\"2008-01-20\",\"number_of_seasons\":5,\"number_of_episodes\":62,\"episode_run_time\":[47],\"overview\":\"化学老师制毒\",\"poster_path\":\"/bb.jpg\",\"vote_average\":8.9,\"genres\":[{\"id\":18,\"name\":\"剧情\"},{\"id\":80,\"name\":\"犯罪\"}],\"created_by\":[{\"name\":\"Vince Gilligan\"}],\"images\":{\"posters\":[{\"file_path\":\"/bb_textless.jpg\",\"iso_639_1\":null,\"vote_average\":8.8,\"vote_count\":30,\"width\":2000}]}}")
 
     assert t.app.state.draft.movie.media_type == "tv"
@@ -96,9 +96,9 @@ test "tv series search, genre filter, local search by date and hardware back" {
     assert t.app.state.draft.movie.director == "Vince Gilligan"
 
     // Set season label + specific date and save
-    t.tap("root/sub_layer/ed_scroll/sec_season/season_chips/sc_1")
-    t.type_text("root/sub_layer/ed_scroll/sec_date/date_edit_row/date_in", "2026-05-10")
-    t.tap("root/sub_layer/ed_scroll/save")
+    t.tap("root/sub_layer/ed_body/ed_scroll/sec_season/season_chips/sc_1")
+    t.type_text("root/sub_layer/ed_body/ed_scroll/sec_date/date_edit_row/date_in", "2026-05-10")
+    t.tap("root/sub_layer/ed_body/ed_scroll/save")
     assert t.app.state.movies.len() == 1
     assert t.app.state.movies[0].logs[0].season_label == "第 1 季"
 
@@ -164,17 +164,22 @@ test "report computes monthly, yearly, all stats and triggers 9:16 export" {
         logs: [WatchLog { id: 2, watched_date: "", date_unknown: true }]
     }
     let clk = native.Clock { year: 2026, month: 12, day: 28 }
-    let rep_all = compute_report([m1.clone(), m2.clone()], "all", clk)
+    let rep_all = compute_report([m1.clone(), m2.clone()], "all", clk, [])
     assert rep_all.total_count == 2
     assert rep_all.movie_count == 1
     assert rep_all.tv_count == 1
     assert rep_all.total_minutes == 180 + 62 * 47
+    assert rep_all.duration_main == "51 小时 34 分"
+    assert rep_all.duration_sub == "折合 2.1 天"
+    assert rep_all.custom_posters == false
     assert rep_all.top_genres[0].label == "剧情"
     assert rep_all.top_genres[0].count == 2
 
-    let rep_month = compute_report([m1, m2], "month", clk)
+    let rep_month = compute_report([m1, m2], "month", clk, [])
     assert rep_month.total_count == 1
     assert rep_month.movie_count == 1
+    assert rep_month.duration_main == "3 小时"
+    assert rep_month.duration_sub == "共 180 分钟"
 
     let init = State { movies_loaded: true, config_loaded: true, movies: [MovieEntry { tmdb_id: 1, title: "奥本海默", runtime: 180, watched_date: "2026-12-20" }] }
     let t = native.Test.open<State, Msg>(init, draw, on)
@@ -238,7 +243,7 @@ test "search resets on back/reopen, preserves on editor back, clears stale resul
     t.tap("root/sub_layer/search_top/s_row/go")
     t.reply("http", 200, "{\"results\":[{\"id\":693134,\"media_type\":\"movie\",\"original_language\":\"en\",\"title\":\"沙丘2\",\"original_title\":\"Dune: Part Two\",\"release_date\":\"2024-02-27\",\"overview\":\"保罗\",\"poster_path\":\"/d2.jpg\",\"vote_average\":8.2}]}")
     t.reply("http", 200, "{\"posters\":[]}")
-    t.tap("root/sub_layer/search_scroll/sr_movie_693134")
+    t.tap("root/sub_layer/search_body/search_scroll/sr_movie_693134")
     t.reply("http", 200, "{\"id\":693134,\"title\":\"沙丘2\",\"original_title\":\"Dune: Part Two\",\"release_date\":\"2024-02-27\",\"runtime\":166,\"overview\":\"保罗\",\"poster_path\":\"/d2.jpg\",\"vote_average\":8.2,\"genres\":[{\"id\":878,\"name\":\"科幻\"}]}")
     assert t.app.state.screen is .Editor
 
@@ -281,4 +286,280 @@ test "search resets on back/reopen, preserves on editor back, clears stale resul
     assert t.app.state.screen is .Home
     assert t.app.state.search_query == ""
     assert t.app.state.search_results.len() == 0
+
+    // 5. Intuitive return stack from Search -> Detail (local hit & TMDB already-watched hit) -> Back returns to Search!
+    t.tap("root/home_layer/home_top/bar/actions/btn_search")
+    t.type_text("root/sub_layer/search_top/s_row/q_input", "沙丘")
+    // Local hit exists: tapping local card -> Detail -> Back returns to Search with query preserved
+    t.tap("root/sub_layer/search_body/search_scroll/loc_movie_438631")
+    assert t.app.state.screen is .Detail(_, _)
+    assert t.app.state.detail_from_search == true
+    // Detail -> Edit -> Save -> back to Detail -> Back STILL returns to Search!
+    t.tap("root/sub_layer/det_top/d_bar/d_acts/edit")
+    assert t.app.state.screen is .Editor
+    assert t.app.state.editor_from_search == false
+    t.tap("root/sub_layer/ed_body/ed_scroll/save")
+    assert t.app.state.screen is .Detail(_, _)
+    assert t.app.state.detail_from_search == true
+    t.tap("root/sub_layer/det_top/d_bar/back")
+    assert t.app.state.screen is .Search
+    assert t.app.state.search_query == "沙丘"
+
+    // TMDB result marked "已看过": tapping it opens local Detail immediately (0 network fetch), Back returns to Search!
+    t.tap("root/sub_layer/search_top/s_row/go")
+    t.reply("http", 200, "{\"results\":[{\"id\":438631,\"media_type\":\"movie\",\"original_language\":\"en\",\"title\":\"沙丘\",\"original_title\":\"Dune\",\"release_date\":\"2021-09-15\",\"overview\":\"保罗\",\"poster_path\":\"/d1.jpg\",\"vote_average\":7.8}]}")
+    t.reply("http", 200, "{\"posters\":[]}")
+    t.tap("root/sub_layer/search_body/search_scroll/sr_movie_438631")
+    assert t.app.state.fetching_detail == false
+    assert t.app.state.screen is .Detail(_, _)
+    t.emit("movieHost", "hardwareBack", "back")
+    assert t.app.state.screen is .Search
+    assert t.app.state.search_query == "沙丘"
+    assert t.app.state.search_results.len() == 1
+
+    // Leaving Search -> Home clears everything; opening Detail from Home -> Back goes to Home
+    t.tap("root/sub_layer/search_top/s_bar/back")
+    assert t.app.state.screen is .Home
+    assert t.app.state.search_query == ""
+    t.tap("root/home_layer/list_area/home_grid/0/gr/tile_movie_438631")
+    assert t.app.state.screen is .Detail(_, _)
+    assert t.app.state.detail_from_search == false
+    t.tap("root/sub_layer/det_top/d_bar/back")
+    assert t.app.state.screen is .Home
+}
+
+test "report duration tiers, custom poster picker ordering, 6-poster cap and legacy AppConfig compat" {
+    // 1. Duration main & sub formatting across tiers (no ugly huge minute counts)
+    assert format_duration_main(0) == "0 分钟"
+    assert format_duration_sub(0, 0) == "暂无时长数据"
+    assert format_duration_main(35) == "35 分钟"
+    assert format_duration_sub(35, 1) == "不足 1 小时"
+    assert format_duration_main(635) == "10 小时 35 分"
+    assert format_duration_sub(635, 5) == "片均 127 分钟"
+    assert format_duration_main(5160) == "86 小时"
+    assert format_duration_sub(5160, 42) == "折合 3.6 天"
+    assert format_duration_main(101124) == "1685 小时"
+    assert format_duration_sub(101124, 897) == "折合 70.2 天"
+
+    // 2. Legacy AppConfig JSON without report_picks_* decodes safely with empty defaults
+    let legacy_cfg = std.json.decode<AppConfig>("{\"api_key\":\"k1\",\"proxy_host\":\"\",\"view_mode\":\"grid\"}") catch { _ => AppConfig { api_key: "ERR" } }
+    assert legacy_cfg.api_key == "k1"
+    assert legacy_cfg.report_picks_all.len() == 0
+
+    // 3. Interactive custom poster selection, ordering, cap at 6, and reset
+    let movies: Vec<MovieEntry> = []
+    for i in 1..8 {
+        movies.push(MovieEntry {
+            media_type: "movie"
+            tmdb_id: i.to_i64()
+            title: "影片$i"
+            runtime: 120
+            tmdb_rating: i.to_f64()
+            local_poster_uri: "file:///p$i.jpg"
+            watched_date: "2026-12-0$i"
+            logs: [WatchLog { id: i, watched_date: "2026-12-0$i" }]
+        })
+    }
+    let init = State { movies_loaded: true, config_loaded: true, movies }
+    let t = native.Test.open<State, Msg>(init, draw, on)
+
+    // Open Report -> Open Poster Picker
+    t.tap("root/home_layer/home_top/bar/actions/btn_report")
+    t.tap("root/sub_layer/rep_body/rep_scroll/wall_card/w_head/btn_pick")
+    assert t.app.state.screen is .ReportPicker
+
+    // Pick 6 posters in custom order (1, 3, 2, 4, 5, 6); candidates are sorted newest-first:
+    // row 0: [7, 6, 5], row 1: [4, 3, 2], row 2: [1]
+    t.tap("root/sub_layer/picker_area/picker_grid/2/pgr/pk_movie_1")
+    t.tap("root/sub_layer/picker_area/picker_grid/1/pgr/pk_movie_3")
+    t.tap("root/sub_layer/picker_area/picker_grid/1/pgr/pk_movie_2")
+    t.tap("root/sub_layer/picker_area/picker_grid/1/pgr/pk_movie_4")
+    t.tap("root/sub_layer/picker_area/picker_grid/0/pgr/pk_movie_5")
+    t.tap("root/sub_layer/picker_area/picker_grid/0/pgr/pk_movie_6")
+    assert t.app.state.report_picks_all.len() == 6
+    assert t.app.state.report_picks_all[0] == "movie_1"
+    assert t.app.state.report_picks_all[1] == "movie_3"
+    assert t.app.state.report_picks_all[2] == "movie_2"
+
+    t.tap("root/sub_layer/picker_area/picker_grid/0/pgr/pk_movie_7")
+    assert t.app.state.report_picks_all.len() == 6
+    assert t.app.state.notice == "最多选 6 张，先点已选海报取消"
+
+    // Deselect movie_3 via top order strip
+    t.tap("root/sub_layer/pick_top/picked_strip/ps_thumbs/sel_movie_3")
+    assert t.app.state.report_picks_all.len() == 5
+    assert t.app.state.report_picks_all[1] == "movie_2"
+
+    // Verify compute_report honors custom selection order
+    let clk = native.Clock { year: 2026, month: 12, day: 28 }
+    let rep_custom = compute_report(t.app.state.movies, "all", clk, current_report_picks(t.app.state))
+    assert rep_custom.custom_posters == true
+    assert rep_custom.posters.len() == 5
+    assert rep_custom.posters[0].key == "movie_1"
+    assert rep_custom.posters[1].key == "movie_2"
+
+    // HardwareBack from ReportPicker returns to Report
+    t.emit("movieHost", "hardwareBack", "back")
+    assert t.app.state.screen is .Report
+
+    // Reopen picker and Reset to default
+    t.tap("root/sub_layer/rep_body/rep_scroll/wall_card/w_head/btn_pick")
+    t.tap("root/sub_layer/pick_top/p_search/p_reset")
+    assert t.app.state.report_picks_all.len() == 0
+    t.tap("root/sub_layer/pick_top/p_bar/done")
+    assert t.app.state.screen is .Report
+}
+
+test "featured posters use Bayesian credibility, personal love, director dedup and vote_count backfill" {
+    let clk = native.Clock { year: 2026, month: 12, day: 29 }
+    // 1. Low-vote 9.0 fluke MUST NOT beat high-vote classics; same-director duplicate is deduped;
+    //    multi-season beloved high-rated TV gets boosted while low-rated rewatch does not.
+    let fluke = MovieEntry {
+        media_type: "movie", tmdb_id: 1, title: "冷门虚高片", runtime: 80, director: "甲"
+        genres: ["动画"], tmdb_rating: 9.0, tmdb_vote_count: 1, local_poster_uri: "file:///1.jpg"
+        watched_date: "2026-01-01", logs: [WatchLog { id: 1, watched_date: "2026-01-01" }]
+    }
+    let shawshank = MovieEntry {
+        media_type: "movie", tmdb_id: 2, title: "肖申克的救赎", runtime: 142, director: "弗兰克·德拉邦特"
+        genres: ["剧情", "犯罪"], tmdb_rating: 8.74, tmdb_vote_count: 32000, local_poster_uri: "file:///2.jpg"
+        watched_date: "2026-01-02", logs: [WatchLog { id: 2, watched_date: "2026-01-02" }]
+    }
+    let green_mile = MovieEntry {
+        media_type: "movie", tmdb_id: 3, title: "绿里奇迹", runtime: 189, director: "弗兰克·德拉邦特"
+        genres: ["剧情", "犯罪"], tmdb_rating: 8.51, tmdb_vote_count: 18000, local_poster_uri: "file:///3.jpg"
+        watched_date: "2026-01-03", logs: [WatchLog { id: 3, watched_date: "2026-01-03" }]
+    }
+    let godfather = MovieEntry {
+        media_type: "movie", tmdb_id: 4, title: "教父", runtime: 175, director: "科波拉"
+        genres: ["剧情", "犯罪"], tmdb_rating: 8.69, tmdb_vote_count: 24000, local_poster_uri: "file:///4.jpg"
+        watched_date: "2026-01-04", logs: [WatchLog { id: 4, watched_date: "2026-01-04" }]
+    }
+    let dark_knight = MovieEntry {
+        media_type: "movie", tmdb_id: 5, title: "黑暗骑士", runtime: 152, director: "诺兰"
+        genres: ["动作", "犯罪"], tmdb_rating: 8.54, tmdb_vote_count: 37000, local_poster_uri: "file:///5.jpg"
+        watched_date: "2026-01-05", logs: [WatchLog { id: 5, watched_date: "2026-01-05" }]
+    }
+    let spirited = MovieEntry {
+        media_type: "movie", tmdb_id: 6, title: "千与千寻", runtime: 125, director: "宫崎骏"
+        genres: ["动画", "奇幻"], tmdb_rating: 8.54, tmdb_vote_count: 19000, local_poster_uri: "file:///6.jpg"
+        watched_date: "2026-01-06", logs: [WatchLog { id: 6, watched_date: "2026-01-06" }]
+    }
+    let forrest = MovieEntry {
+        media_type: "movie", tmdb_id: 7, title: "阿甘正传", runtime: 142, director: "泽米吉斯"
+        genres: ["喜剧", "剧情"], tmdb_rating: 8.46, tmdb_vote_count: 28000, local_poster_uri: "file:///7.jpg"
+        watched_date: "2026-01-07", logs: [WatchLog { id: 7, watched_date: "2026-01-07" }]
+    }
+    let rick = MovieEntry {
+        media_type: "tv", tmdb_id: 8, title: "瑞克和莫蒂", runtime: 22, director: "丹·哈萌"
+        genres: ["动画", "喜剧"], tmdb_rating: 8.68, tmdb_vote_count: 11700, local_poster_uri: "file:///8.jpg"
+        watched_date: "2026-01-08"
+        logs: [
+            WatchLog { id: 81, watched_date: "2026-01-08", season_label: "第 1 季" }
+            WatchLog { id: 82, watched_date: "2026-01-09", season_label: "第 2 季" }
+            WatchLog { id: 83, watched_date: "2026-01-10", season_label: "第 3 季" }
+            WatchLog { id: 84, watched_date: "2026-01-11", season_label: "第 4 季" }
+            WatchLog { id: 85, watched_date: "2026-01-12", season_label: "第 5 季" }
+        ]
+    }
+    let bad_rewatch = MovieEntry {
+        media_type: "movie", tmdb_id: 9, title: "烂片二刷", runtime: 90, director: "乙"
+        genres: ["喜剧"], tmdb_rating: 4.8, tmdb_vote_count: 500, local_poster_uri: "file:///9.jpg"
+        watched_date: "2026-01-13"
+        logs: [
+            WatchLog { id: 91, watched_date: "2026-01-13" }
+            WatchLog { id: 92, watched_date: "2026-01-14" }
+        ]
+    }
+
+    let rep = compute_report([fluke, shawshank, green_mile, godfather, dark_knight, spirited, forrest, rick, bad_rewatch], "all", clk, [])
+    assert rep.posters.len() == 6
+    let keys: Vec<str> = []
+    for p in rep.posters { keys.push(p.key.clone()) }
+    // Fluke (1 vote), low-rated rewatch, and duplicate-director Green Mile are excluded from top 6
+    assert !vec_contains_str(keys, "movie_1")
+    assert !vec_contains_str(keys, "movie_9")
+    assert !vec_contains_str(keys, "movie_3")
+    // Beloved TV + true classics make the cut
+    assert vec_contains_str(keys, "tv_8")
+    assert vec_contains_str(keys, "movie_2")
+    assert vec_contains_str(keys, "movie_4")
+    assert vec_contains_str(keys, "movie_5")
+
+    // 2. Legacy MovieEntry JSON decodes cleanly; opening Report silently refreshes ratings & auto-heals 404 exact match
+    let legacy_m = std.json.decode<MovieEntry>("{\"media_type\":\"movie\",\"tmdb_id\":278,\"title\":\"肖申克的救赎\",\"year\":\"1994\",\"tmdb_rating\":8.7,\"watched_date\":\"2026-01-01\"}") catch { _ => MovieEntry {} }
+    assert legacy_m.tmdb_id == 278
+    assert legacy_m.tmdb_vote_count == 0
+    let broken_exact = MovieEntry {
+        media_type: "movie", tmdb_id: 791909, title: "三更", year: "2002"
+        watched_date: "2025-06-01", logs: [WatchLog { id: 10, watched_date: "2025-06-01" }]
+    }
+    let broken_merged = MovieEntry {
+        media_type: "tv", tmdb_id: 278136, title: "唐人街探案2", year: "2024"
+        watched_date: "2024-03-05", logs: [WatchLog { id: 11, watched_date: "2024-03-05" }]
+    }
+    let existing_main_tv = MovieEntry {
+        media_type: "tv", tmdb_id: 97317, title: "唐人街探案", year: "2020"
+        tmdb_rating: 7.5, tmdb_vote_count: 39, ratings_updated_at: 9_999_999_999_999
+        watched_date: "2020-02-01", logs: [WatchLog { id: 12, watched_date: "2020-02-01", season_label: "第 1 季" }]
+    }
+
+    let init = State {
+        movies_loaded: true, config_loaded: true, api_key: "test_key_123"
+        movies: [legacy_m, broken_exact, broken_merged, existing_main_tv]
+    }
+    let t = native.Test.open<State, Msg>(init, draw, on)
+    t.tap("root/home_layer/home_top/bar/actions/btn_report")
+    assert t.app.state.refresh_queue.len() == 3
+    // 1st movie refreshes cleanly
+    t.reply("http", 200, "{\"id\":278,\"vote_average\":8.737,\"vote_count\":32229}")
+    assert t.app.state.movies[0].tmdb_vote_count == 32229
+    // 2nd movie gets 404 -> queued for exact heal
+    t.reply("http", 404, "{\"success\":false,\"status_code\":34}")
+    assert t.app.state.heal_queue.len() == 1
+    // 3rd TV gets 404 -> queued for exact heal
+    t.reply("http", 404, "{\"success\":false,\"status_code\":34}")
+    assert t.app.state.heal_queue.len() == 2
+    // Auto-heal 三更 (2002) -> exact match movie #54117
+    t.reply("http", 200, "{\"results\":[{\"id\":107905,\"title\":\"三更冤\",\"release_date\":\"1967-01-01\",\"vote_average\":7.5,\"vote_count\":2},{\"id\":54117,\"title\":\"三更\",\"release_date\":\"2002-08-15\",\"vote_average\":6.1,\"vote_count\":88}]}")
+    assert t.app.state.movies[1].tmdb_id == 54117
+    assert t.app.state.movies[1].tmdb_vote_count == 88
+    assert t.app.state.movies[1].tmdb_missing == false
+    // Auto-heal 唐人街探案2 (2024) -> no exact same-year match, safely flagged tmdb_missing (never mis-matched!)
+    t.reply("http", 200, "{\"results\":[{\"id\":97317,\"name\":\"唐人街探案\",\"first_air_date\":\"2020-01-01\",\"vote_average\":7.5,\"vote_count\":39}]}")
+    assert t.app.state.movies[2].tmdb_id == 278136
+    assert t.app.state.movies[2].tmdb_missing == true
+    assert t.app.state.notice == ""
+
+    // 3. Manual rematch in Editor merges 唐人街探案2 (2024) into existing 唐人街探案 (tv #97317) preserving watch date
+    t.tap("root/sub_layer/rep_top/r_bar/back")
+    t.tap("root/home_layer/list_area/home_grid/0/gr/tile_tv_278136")
+    t.tap("root/sub_layer/det_top/d_bar/d_acts/edit")
+    t.tap("root/sub_layer/ed_body/ed_scroll/rematch_box/btn_rematch")
+    assert t.app.state.screen is .Search
+    assert t.app.state.rematch_active == true
+    t.reply("http", 200, "{\"results\":[{\"id\":97317,\"media_type\":\"tv\",\"name\":\"唐人街探案\",\"first_air_date\":\"2020-01-01\",\"vote_average\":7.5,\"vote_count\":39,\"poster_path\":\"/tq.jpg\"}]}")
+    t.reply("http", 200, "{\"posters\":[]}")
+    t.tap("root/sub_layer/search_body/search_scroll/sr_tv_97317")
+    t.reply("http", 200, "{\"id\":97317,\"name\":\"唐人街探案\",\"first_air_date\":\"2020-01-01\",\"number_of_seasons\":2,\"number_of_episodes\":28,\"vote_average\":7.5,\"vote_count\":39,\"overview\":\"网剧\",\"poster_path\":\"/tq.jpg\",\"genres\":[{\"id\":80,\"name\":\"犯罪\"}]}")
+    assert t.app.state.rematch_active == false
+    assert t.app.state.movies.len() == 3
+    assert t.app.state.movies[2].tmdb_id == 97317
+    assert t.app.state.movies[2].logs.len() == 2
+    assert t.app.state.movies[2].logs[1].watched_date == "2024-03-05"
+    assert t.app.state.movies[2].logs[1].season_label == "唐人街探案2"
+    assert t.app.state.notice == "已合并至「唐人街探案」"
+
+    // 4. Offline circuit breaker: 3 consecutive network errors silently stop report refresh with zero error toast
+    let off_movies: Vec<MovieEntry> = []
+    for i in 1..6 {
+        off_movies.push(MovieEntry { media_type: "movie", tmdb_id: i.to_i64(), title: "片$i", year: "2026", watched_date: "2026-12-0$i" })
+    }
+    let t_off = native.Test.open<State, Msg>(State { movies_loaded: true, config_loaded: true, api_key: "k", movies: off_movies }, draw, on)
+    t_off.tap("root/home_layer/home_top/bar/actions/btn_report")
+    assert t_off.app.state.refresh_queue.len() == 5
+    t_off.reply("http", 503, "")
+    t_off.reply("http", 0, "")
+    t_off.reply("http", 503, "")
+    assert t_off.app.state.refresh_queue.len() == 0
+    assert t_off.app.state.notice == ""
 }

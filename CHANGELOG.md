@@ -3,6 +3,23 @@
 All notable changes to **Just Seen** are documented in this file.  
 This project uses UTC Calendar Versioning (`YYYY.MM.DD-HHMMZ`).
 
+## [2026.12.28-1656Z]
+
+### Added
+- **Customizable Featured Poster Wall**: Pick up to 6 posters in your preferred display order directly from the Report screen (persisted independently per Month / Year / All scope, with local filtering, order preview strip, one-tap reset, and full sync to 9:16 exported PNG reports).
+- **4-Dimension Curated Default Poster Wall**: Replaced raw TMDB rating sort with IMDb-style Bayesian weighted credibility (`tmdb_vote_count`), personal rewatch / multi-season love weighting (with quality floor), report taste affinity, and director / primary-genre / movie-TV diversity deduplication.
+- **Silent Report Freshness & 404 Self-Healing**: Opening or switching Report scopes silently refreshes stale ratings/vote counts (7-day freshness for recent releases and low-vote titles, 30-day refresh for older entries, with automatic offline 3-failure circuit breaker and zero settings bloat). Exact-match HTTP 404 entries auto-heal to their valid TMDB ID silently.
+- **In-Place TMDB Rematch**: Added a subtle **重新匹配 TMDB 资料** action inside the Edit screen so removed/merged TMDB entries or mismatched titles can be rebound (or seamlessly merged into an existing library entry) without losing watch dates or logs.
+
+### Improved
+- **Unified Draggable Fast Scrubber App-Wide**: Disabled native Android scrollbars across all vertical scroll screens (Home, Search, Detail, Editor, Report, Poster Picker, Settings) and unified them with the right-edge draggable fast scrubber (with year-month pill on poster walls and percentage pill on scroll views).
+- **Tiered Duration Formatting in Reports & 9:16 PNG**: Replaced verbose raw minute subtotals (`约 XXXXX 分钟`) with clean tiered labels (omits trailing minutes past 100h; shows equivalent days past 24h or per-title average below 24h) across both the in-app report and native PNG export.
+- **Font Scale & Narrow-Screen Resilience**: Scaled timeline row heights and top-bar action controls smoothly with Android `font_scale`, added single-line clamping and compact spacing on narrow screens (`< 365dp`), and dynamically adjusted scrubber viewport height.
+
+### Fixed
+- **Intuitive Search Navigation Stack**: Enforced strict "return to where you came from" navigation across Search, Detail, and Editor (for both top-left Back and Android gesture back). Tapping an already-watched item in either local or TMDB results now opens its local Detail immediately, and returning lands cleanly back on Search with query/results preserved and without popping the keyboard over results.
+- **Keyboard Search Submit & Delete Return**: Pressing keyboard Search when local matches already exist now dismisses the keyboard instead of firing an unwanted TMDB request (still searches TMDB immediately when there are 0 local matches or in rematch mode). Deleting a title opened from Search returns cleanly to Search.
+
 ## [2026.12.28-1552Z]
 
 ### Fixed

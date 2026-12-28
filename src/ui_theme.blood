@@ -88,13 +88,14 @@ pub const S_BTN_DANGER: native.Style = native.Style {
     press_scale: 0.97
 }
 
-pub fn seg_style(active: bool) -> native.Style {
+pub fn seg_style_sized(active: bool, compact: bool) -> native.Style {
+    let fsize: f32 = if compact { 11.5 } else { 13.0 }
     if active {
         native.Style {
             flex: 1.0
             background: INK_PRIMARY
             color: BG_PURE
-            font_size: 13.0
+            font_size: fsize
             weight: .Bold
             padding_y: 8.0
             radius: 9.0
@@ -105,13 +106,17 @@ pub fn seg_style(active: bool) -> native.Style {
             flex: 1.0
             background: native.CLEAR
             color: INK_SECONDARY
-            font_size: 13.0
+            font_size: fsize
             weight: .Semibold
             padding_y: 8.0
             radius: 9.0
             press_scale: 0.97
         }
     }
+}
+
+pub fn seg_style(active: bool) -> native.Style {
+    seg_style_sized(active, false)
 }
 
 pub fn sub_chip_style(active: bool) -> native.Style {

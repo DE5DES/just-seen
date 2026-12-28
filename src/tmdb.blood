@@ -138,6 +138,19 @@ pub fn build_images_request(s: State, media_type: str, tmdb_id: i64) -> native.R
     build_tmdb_request(s.api_key, s.proxy_host, "/3/$endpoint/$tmdb_id/images")
 }
 
+// Lightweight metadata request used for silent report rating/vote_count freshness
+pub fn build_vote_request(s: State, media_type: str, tmdb_id: i64) -> native.Request {
+    let endpoint = if media_type == "tv" { "tv" } else { "movie" }
+    build_tmdb_request(s.api_key, s.proxy_host, "/3/$endpoint/$tmdb_id?language=en-US")
+}
+
+// Typed search request used to auto-heal 404 entries whose TMDB ID was replaced/deduped
+pub fn build_heal_search_request(s: State, media_type: str, title: str) -> native.Request {
+    let endpoint = if media_type == "tv" { "tv" } else { "movie" }
+    let q = url_encode(title.trim())
+    build_tmdb_request(s.api_key, s.proxy_host, "/3/search/$endpoint?query=$q&language=zh-CN&include_adult=false&page=1")
+}
+
 // Poster picker: prefer refined high-resolution posters in the work's original language.
 priv const LOWRES_PENALTY: f64 = 1.0
 

@@ -124,15 +124,14 @@ class ReportExporterModule(private val reactContext: ReactApplicationContext) :
     medPaint.textSize = 26f
     canvas.drawText("累计时长", rx + 32f, y + 54f, medPaint)
     val totalMin = data.optLong("total_minutes", 0L)
-    val hours = totalMin / 60L
-    val mins = totalMin % 60L
-    val durMain = if (hours > 0) "${hours}h ${mins}m" else "${mins} 分钟"
+    val durMain = data.optString("duration_main", "").ifBlank { formatDurationMain(totalMin) }
+    val durSub = data.optString("duration_sub", "").ifBlank { formatDurationSub(totalMin, totalCount) }
     boldPaint.color = cGold
-    boldPaint.textSize = 62f
+    boldPaint.textSize = if (durMain.length > 8) 50f else 58f
     canvas.drawText(durMain, rx + 32f, y + 134f, boldPaint)
     medPaint.color = cMuted
     medPaint.textSize = 24f
-    canvas.drawText("约 $totalMin 分钟", rx + 32f, y + 174f, medPaint)
+    canvas.drawText(durSub, rx + 32f, y + 174f, medPaint)
 
     y += kpiH + 28f
 
@@ -247,21 +246,24 @@ class ReportExporterModule(private val reactContext: ReactApplicationContext) :
     val posters = data.optJSONArray("posters") ?: JSONArray()
     val footerReserve = 104f
     val availH = h - y - footerReserve
-    val cols = 3
+    val countToDraw = min(posters.length(), 6)
+    val cols = max(1, min(countToDraw, 3))
     val pGap = 20f
-    val rowsToShow = if (posters.length() > 3) 2 else 1
-    val maxTileWByWidth = (contentW - pGap * (cols - 1)) / cols
+    val rowsToShow = if (countToDraw > 3) 2 else 1
+    val maxTileWByWidth = (contentW - pGap * (3 - 1)) / 3
     val maxTileHByHeight = (availH - pGap * (rowsToShow - 1)) / rowsToShow
     val tileW = min(maxTileWByWidth, maxTileHByHeight / 1.5f)
     val tileH = tileW * 1.5f
     val totalGridW = tileW * cols + pGap * (cols - 1)
     val gridStartX = padX + (contentW - totalGridW) / 2f
 
-    val countToDraw = min(posters.length(), 6)
     for (i in 0 until countToDraw) {
-      val row = i / cols
-      val col = i % cols
-      val left = gridStartX + col * (tileW + pGap)
+      val row = i / 3
+      val col = i % 3
+      val rowCols = if (row == 0) cols else countToDraw - 3
+      val rowGridW = tileW * rowCols + pGap * (rowCols - 1)
+      val rowStartX = padX + (contentW - rowGridW) / 2f
+      val left = rowStartX + col * (tileW + pGap)
       val top = y + row * (tileH + pGap)
       val rect = RectF(left, top, left + tileW, top + tileH)
       val item = posters.optJSONObject(i)
@@ -373,6 +375,33 @@ class ReportExporterModule(private val reactContext: ReactApplicationContext) :
     }
 
     return "Pictures/JustSeen/$fileName"
+  }
+
+  private fun formatDurationMain(totalMinutes: Long): String {
+    if (totalMinutes <= 0L) return "0 分钟"
+    val h = totalMinutes / 60L
+    val m = totalMinutes % 60L
+    return when {
+      h >= 100L -> "${h} 小时"
+      h > 0L -> if (m == 0L) "${h} 小时" else "${h} 小时 ${m} 分"
+      else -> "${m} 分钟"
+    }
+  }
+
+  private fun formatDurationSub(totalMinutes: Long, totalCount: Int): String {
+    if (totalMinutes <= 0L) return "暂无时长数据"
+    if (totalMinutes >= 1440L) {
+      val tenths = (totalMinutes * 10L + 720L) / 1440L
+      val whole = tenths / 10L
+      val frac = tenths % 10L
+      return if (frac == 0L) "折合 ${whole} 天" else "折合 ${whole}.${frac} 天"
+    }
+    if (totalCount > 1) {
+      val avg = (totalMinutes + totalCount / 2L) / totalCount
+      return "片均 ${avg} 分钟"
+    }
+    if (totalMinutes >= 60L) return "共 ${totalMinutes} 分钟"
+    return "不足 1 小时"
   }
 
   private fun truncateText(text: String, maxChars: Int): String {

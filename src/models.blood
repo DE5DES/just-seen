@@ -23,6 +23,9 @@ pub struct MovieEntry {
     pub genres: Vec<str> = []
     pub overview: str = ""
     pub tmdb_rating: f64 = 0.0
+    pub tmdb_vote_count: i64 = 0
+    pub ratings_updated_at: i64 = 0
+    pub tmdb_missing: bool = false
     pub poster_path: str = ""
     pub local_poster_uri: str = ""
     pub watched_date: str = ""
@@ -37,6 +40,9 @@ pub struct AppConfig {
     pub api_key: str = ""
     pub proxy_host: str = ""
     pub view_mode: str = "grid"
+    pub report_picks_month: Vec<str> = []
+    pub report_picks_year: Vec<str> = []
+    pub report_picks_all: Vec<str> = []
 }
 
 @derive(Eq, std.Json)
@@ -64,6 +70,7 @@ pub struct TmdbMultiItem {
     pub overview: str = ""
     pub poster_path: Option<str> = .None
     pub vote_average: f64 = 0.0
+    pub vote_count: i64 = 0
 }
 
 @derive(Eq, std.Json)
@@ -128,6 +135,7 @@ pub struct TmdbDetailResponse {
     pub overview: str = ""
     pub poster_path: Option<str> = .None
     pub vote_average: f64 = 0.0
+    pub vote_count: i64 = 0
     pub genres: Vec<TmdbGenre> = []
     pub credits: Option<TmdbCredits> = .None
     pub images: Option<TmdbImages> = .None
@@ -140,6 +148,7 @@ pub enum Screen {
     Detail(str, i64)
     Editor
     Report
+    ReportPicker
     Settings
 }
 
@@ -151,6 +160,12 @@ pub struct DraftEntry {
     pub watched_date: str = ""
     pub date_unknown: bool = false
     pub season_label: str = ""
+}
+
+@derive(Eq, std.Json)
+pub struct MediaRef {
+    pub media_type: str = ""
+    pub tmdb_id: i64 = 0
 }
 
 @derive(Eq, std.Json)
@@ -167,6 +182,9 @@ pub struct State {
     pub scrub_active: bool = false
     pub scrub_ratio: f32 = 0.0
     pub scrub_start_ratio: f32 = 0.0
+    pub sub_scrub_active: bool = false
+    pub sub_scrub_ratio: f32 = 0.0
+    pub sub_scrub_start_ratio: f32 = 0.0
 
     // Config
     pub api_key: str = ""
@@ -195,6 +213,10 @@ pub struct State {
 
     // Report
     pub report_scope: str = "all"
+    pub report_picks_month: Vec<str> = []
+    pub report_picks_year: Vec<str> = []
+    pub report_picks_all: Vec<str> = []
+    pub picker_query: str = ""
     pub exporting_report: bool = false
     pub report_export_req_id: u64 = 0
 
@@ -207,6 +229,22 @@ pub struct State {
     pub cache_epoch: u64 = 0
     pub cache_unsaved: u64 = 0
     pub failed_cache_keys: Vec<str> = []
+
+    // Silent report ratings refresh + 404 auto-heal (no manual settings button)
+    pub refresh_queue: Vec<MediaRef> = []
+    pub refresh_fail_streak: u64 = 0
+    pub refresh_unsaved: u64 = 0
+    pub refresh_epoch: u64 = 0
+    pub heal_queue: Vec<MediaRef> = []
+
+    // Navigation return-stack origins (strict "back goes where you came from")
+    pub detail_from_search: bool = false
+    pub editor_from_search: bool = false
+
+    // Rematch mode (reuses Search screen to rebind/merge a 404 or mismatched entry without losing watch logs)
+    pub rematch_active: bool = false
+    pub rematch_media_type: str = ""
+    pub rematch_tmdb_id: i64 = 0
 
     // Toast / feedback (with auto-dismiss + smooth fade-out)
     pub notice: str = ""
@@ -224,6 +262,8 @@ pub enum Msg {
     GoHome
     OpenSearch
     OpenDetail(str, i64)
+    BackFromSearch
+    BackFromDetail
     OpenReport
     OpenSettings
     BackFromEditor
@@ -231,13 +271,20 @@ pub enum Msg {
 
     // Report
     SetReportScope(str)
+    OpenReportPicker
+    CloseReportPicker
+    EditPickerQuery(str)
+    ClearPickerQuery
+    ToggleReportPosterPick(str)
+    ResetReportPosterPicks
     StartExportReportImage
     ExportReportImageReply(bool, str)
 
-    // Home view, scroll-to-top, fast scrubber & classification filters
+    // Home view, scroll-to-top, fast scrubber (home + all sub-screens) & classification filters
     ToggleViewMode
     ScrollHomeTop
     ScrubHome(native.Drag, f32, f32)
+    ScrubSub(str, native.Drag, f32, f32)
     SetFilterMedia(str)
     SetFilterGenre(str)
     ResetHomeFilters
@@ -245,6 +292,7 @@ pub enum Msg {
     // Unified Search (local library + online TMDB) & detail
     EditSearchQuery(str)
     ClearSearchQuery
+    SubmitSearchKeyboard
     StartSearch
     SearchReply(u64, bool, u32, str)
     SearchPosterReply(u64, u64, bool, str)
@@ -264,8 +312,11 @@ pub enum Msg {
     RequestDeleteMovie(str, i64)
     ConfirmDeleteMovie(str, i64)
 
-    // Poster offline cache
+    // Poster offline cache, silent report refresh, 404 auto-heal & manual rematch
     PosterCached(str, i64, bool, str)
+    ReportRatingReply(str, i64, bool, u32, str)
+    Heal404Reply(str, i64, bool, str)
+    StartRematch(str, i64)
 
     // Settings & JSON backup
     EditApiKey(str)
