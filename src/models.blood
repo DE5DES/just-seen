@@ -43,6 +43,18 @@ pub struct AppConfig {
     pub report_picks_month: Vec<str> = []
     pub report_picks_year: Vec<str> = []
     pub report_picks_all: Vec<str> = []
+    pub update_last_check_at: i64 = 0
+    pub update_last_fail_at: i64 = 0
+    pub ignored_update_code: i64 = 0
+}
+
+@derive(Eq, std.Json)
+pub struct UpdateInfo {
+    pub versionCode: i64 = 0
+    pub versionName: str = ""
+    pub notes: str = ""
+    pub releaseUrl: str = ""
+    pub apkUrl: str = ""
 }
 
 @derive(Eq, std.Json)
@@ -250,6 +262,23 @@ pub struct State {
     pub notice: str = ""
     pub notice_seq: u64 = 0
     pub notice_leaving: bool = false
+
+    // App update check (minimal silent check + settings version row + modal)
+    pub update_last_check_at: i64 = 0
+    pub update_last_fail_at: i64 = 0
+    pub ignored_update_code: i64 = 0
+    pub update_info: UpdateInfo = UpdateInfo {}
+    pub update_has_new: bool = false
+    pub update_checking: bool = false
+    pub update_manual_check: bool = false
+    pub update_check_req_id: u64 = 0
+    pub update_checked_auto: bool = false
+    pub update_modal_open: bool = false
+    pub update_hint: str = ""
+    pub update_hint_seq: u64 = 0
+    pub update_last_manual_at: i64 = 0
+    pub pending_open_url: str = ""
+    pub open_url_req_id: u64 = 0
 }
 
 @derive(Eq)
@@ -329,4 +358,14 @@ pub enum Msg {
     DismissNotice
     StartFadeNotice(u64)
     FinishDismissNotice(u64)
+
+    // App update check
+    AutoCheckUpdate
+    TapVersionRow
+    UpdateCheckReply(bool, str)
+    ClearUpdateHint(u64)
+    CloseUpdateModal
+    OpenUpdateDownload
+    OpenExternalUrlDone(u64)
+    IgnoreCurrentUpdate
 }

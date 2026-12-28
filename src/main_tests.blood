@@ -563,3 +563,122 @@ test "featured posters use Bayesian credibility, personal love, director dedup a
     assert t_off.app.state.refresh_queue.len() == 0
     assert t_off.app.state.notice == ""
 }
+
+test "update check detects newer version and parses notes and releaseUrl" {
+    let init = State { movies_loaded: true, config_loaded: false }
+    let t = native.Test.open<State, Msg>(init, draw, on)
+    t.reply("storage", 200, "{\"api_key\":\"\",\"proxy_host\":\"\",\"view_mode\":\"grid\"}")
+    assert t.app.state.update_checked_auto == true
+    t.wait(4050.0)
+    assert t.app.state.update_checking == true
+    assert t.app.state.update_manual_check == false
+
+    let next_code = APP_VERSION_CODE + 10
+    t.reply("movieHost", 200, "{\"versionCode\":$next_code,\"versionName\":\"2027.01.01-0800Z\",\"notes\":\"新增自动更新检查\",\"releaseUrl\":\"https://github.com/DE5DES/just-seen/releases\",\"apkUrl\":\"https://github.com/DE5DES/just-seen/releases\"}")
+    assert t.app.state.update_checking == false
+    assert t.app.state.update_has_new == true
+    assert t.app.state.update_info.versionCode == next_code
+    assert t.app.state.update_info.versionName == "2027.01.01-0800Z"
+    assert t.app.state.update_info.notes == "新增自动更新检查"
+    assert t.app.state.update_info.releaseUrl == "https://github.com/DE5DES/just-seen/releases"
+    assert t.app.state.update_modal_open == false
+}
+
+test "update check treats equal or lower versionCode as up-to-date and shows hint on manual tap" {
+    let init = State { movies_loaded: true, config_loaded: true }
+    let t = native.Test.open<State, Msg>(init, draw, on)
+    t.tap("root/home_layer/home_top/bar/actions/btn_set")
+    assert t.app.state.screen is .Settings
+
+    t.tap("root/sub_layer/set_body/set_scroll/about_card/ab_ver_row")
+    assert t.app.state.update_checking == true
+    assert t.app.state.update_manual_check == true
+    t.reply("movieHost", 200, "{\"versionCode\":$APP_VERSION_CODE,\"versionName\":\"$APP_VERSION\",\"notes\":\"\",\"releaseUrl\":\"\",\"apkUrl\":\"\"}")
+    assert t.app.state.update_checking == false
+    assert t.app.state.update_has_new == false
+    assert t.app.state.update_hint == "已是最新"
+
+    // Hint auto-clears after 2s
+    t.wait(2050.0)
+    assert t.app.state.update_hint == ""
+
+    // Lower versionCode also stays not-new after 10s cooldown
+    t.wait(10050.0)
+    t.tap("root/sub_layer/set_body/set_scroll/about_card/ab_ver_row")
+    let lower_code = APP_VERSION_CODE - 5
+    t.reply("movieHost", 200, "{\"versionCode\":$lower_code,\"versionName\":\"2026.12.01-0000Z\",\"notes\":\"\",\"releaseUrl\":\"\",\"apkUrl\":\"\"}")
+    assert t.app.state.update_has_new == false
+    assert t.app.state.update_hint == "已是最新"
+}
+
+test "ignoring an update persists ignored_update_code, hides same version, and alerts on higher version" {
+    let next_code = APP_VERSION_CODE + 10
+    let higher_code = APP_VERSION_CODE + 20
+    let init = State {
+        movies_loaded: true
+        config_loaded: true
+        update_info: UpdateInfo {
+            versionCode: next_code
+            versionName: "2027.01.01-0800Z"
+            notes: "优化启动速度"
+            releaseUrl: "https://github.com/DE5DES/just-seen/releases"
+        }
+        update_has_new: true
+    }
+    let t = native.Test.open<State, Msg>(init, draw, on)
+    t.tap("root/home_layer/home_top/bar/actions/btn_set")
+    t.tap("root/sub_layer/set_body/set_scroll/about_card/ab_ver_row")
+    assert t.app.state.update_modal_open == true
+
+    // HardwareBack closes modal without leaving Settings
+    t.emit("movieHost", "hardwareBack", "back")
+    assert t.app.state.update_modal_open == false
+    assert t.app.state.screen is .Settings
+
+    // Reopen and tap "忽略此版本"
+    t.tap("root/sub_layer/set_body/set_scroll/about_card/ab_ver_row")
+    assert t.app.state.update_modal_open == true
+    t.tap("root/upd_modal/upd_card/upd_acts/btn_upd_ign")
+    assert t.app.state.ignored_update_code == next_code
+    assert t.app.state.update_has_new == false
+    assert t.app.state.update_modal_open == false
+
+    // Receiving the same version again stays ignored
+    t.tap("root/sub_layer/set_body/set_scroll/about_card/ab_ver_row")
+    t.reply("movieHost", 200, "{\"versionCode\":$next_code,\"versionName\":\"2027.01.01-0800Z\",\"notes\":\"优化启动速度\",\"releaseUrl\":\"\",\"apkUrl\":\"\"}")
+    assert t.app.state.update_has_new == false
+    assert t.app.state.update_modal_open == false
+
+    // Receiving an even higher version alerts again
+    t.wait(10050.0)
+    t.tap("root/sub_layer/set_body/set_scroll/about_card/ab_ver_row")
+    t.reply("movieHost", 200, "{\"versionCode\":$higher_code,\"versionName\":\"2027.01.02-0900Z\",\"notes\":\"新功能\",\"releaseUrl\":\"https://github.com/DE5DES/just-seen/releases\",\"apkUrl\":\"\"}")
+    assert t.app.state.update_has_new == true
+    assert t.app.state.update_modal_open == true
+}
+
+test "update check failure is silent on auto and shows subtle hint on manual" {
+    // 1. Auto check failure: silent, records update_last_fail_at, no notice or hint
+    let t_auto = native.Test.open<State, Msg>(State { movies_loaded: true, config_loaded: false }, draw, on)
+    t_auto.reply("storage", 200, "{}")
+    t_auto.wait(4050.0)
+    assert t_auto.app.state.update_checking == true
+    t_auto.reply("movieHost", 200, "")
+    assert t_auto.app.state.update_checking == false
+    assert t_auto.app.state.update_has_new == false
+    assert t_auto.app.state.update_hint == ""
+    assert t_auto.app.state.notice == ""
+    assert t_auto.app.state.update_last_fail_at > 0
+
+    // 2. Manual check failure: subtle inline hint "暂时无法检查", no toast, auto-clears after 2s
+    let t_man = native.Test.open<State, Msg>(State { movies_loaded: true, config_loaded: true }, draw, on)
+    t_man.tap("root/home_layer/home_top/bar/actions/btn_set")
+    t_man.tap("root/sub_layer/set_body/set_scroll/about_card/ab_ver_row")
+    assert t_man.app.state.update_checking == true
+    t_man.reply("movieHost", 200, "")
+    assert t_man.app.state.update_checking == false
+    assert t_man.app.state.update_hint == "暂时无法检查"
+    assert t_man.app.state.notice == ""
+    t_man.wait(2050.0)
+    assert t_man.app.state.update_hint == ""
+}

@@ -53,7 +53,7 @@ fs.writeFileSync(pkgPath, `${JSON.stringify(pkg, null, 2)}\n`, 'utf8')
 const verBloodPath = path.join(appRoot, 'src', 'version.blood')
 fs.writeFileSync(
   verBloodPath,
-  `namespace app\n\npub const APP_VERSION: str = "${versionName}"\n`,
+  `namespace app\n\npub const APP_VERSION: str = "${versionName}"\npub const APP_VERSION_CODE: i64 = ${versionCode}\n`,
   'utf8'
 )
 

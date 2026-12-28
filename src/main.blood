@@ -226,6 +226,9 @@ priv fn uncached_movies(s: State, limit: u64) -> Vec<(str, i64, str)> {
     out
 }
 
+priv const ONE_HOUR_MS: i64 = 3_600_000
+priv const ONE_DAY_MS: i64 = 86_400_000
+priv const UPDATE_MANUAL_COOLDOWN_MS: i64 = 10_000
 priv const SEVEN_DAYS_MS: i64 = 604_800_000
 priv const THIRTY_DAYS_MS: i64 = 2_592_000_000
 
@@ -445,6 +448,9 @@ priv fn save_config(s: State, mut cmds: native.Cmds<Msg>) {
         report_picks_month: s.report_picks_month.clone()
         report_picks_year: s.report_picks_year.clone()
         report_picks_all: s.report_picks_all.clone()
+        update_last_check_at: s.update_last_check_at
+        update_last_fail_at: s.update_last_fail_at
+        ignored_update_code: s.ignored_update_code
     }
     cmds.save("movie_config_v1", std.json.encode(cfg))
 }
@@ -577,6 +583,13 @@ pub fn on(mut s: State, move msg: Msg, mut cmds: native.Cmds<Msg>) {
                 s.report_picks_month = move cfg.report_picks_month
                 s.report_picks_year = move cfg.report_picks_year
                 s.report_picks_all = move cfg.report_picks_all
+                s.update_last_check_at = cfg.update_last_check_at
+                s.update_last_fail_at = cfg.update_last_fail_at
+                s.ignored_update_code = cfg.ignored_update_code
+            }
+            if !s.update_checked_auto {
+                s.update_checked_auto = true
+                cmds.after(4000.0, .AutoCheckUpdate)
             }
         }
 
@@ -638,6 +651,11 @@ pub fn on(mut s: State, move msg: Msg, mut cmds: native.Cmds<Msg>) {
             leave_editor_screen(mut s, mut cmds)
         }
         .HardwareBack => {
+            if s.update_modal_open {
+                cmds.animate()
+                s.update_modal_open = false
+                return
+            }
             match s.screen {
                 .Home => {}
                 .Editor => leave_editor_screen(mut s, mut cmds)
@@ -1486,6 +1504,121 @@ pub fn on(mut s: State, move msg: Msg, mut cmds: native.Cmds<Msg>) {
                 s.notice_leaving = false
             }
         }
+
+        // App update check
+        .AutoCheckUpdate => {
+            if s.update_checking { return }
+            let now = cmds.time()
+            if s.update_last_check_at > 0 && now - s.update_last_check_at < ONE_DAY_MS { return }
+            if s.update_last_fail_at > 0 && now - s.update_last_fail_at < ONE_HOUR_MS { return }
+            s.update_checking = true
+            s.update_manual_check = false
+            s.update_check_req_id += 1
+        }
+        .TapVersionRow => {
+            if s.update_has_new {
+                cmds.animate()
+                s.update_modal_open = true
+                cmds.haptic(.Select)
+                return
+            }
+            if s.update_checking { return }
+            let now = cmds.time()
+            if s.update_last_manual_at > 0 && now - s.update_last_manual_at < UPDATE_MANUAL_COOLDOWN_MS {
+                return
+            }
+            s.update_last_manual_at = now
+            s.update_checking = true
+            s.update_manual_check = true
+            s.update_check_req_id += 1
+            s.update_hint = ""
+            s.update_hint_seq += 1
+            cmds.haptic(.Light)
+        }
+        .UpdateCheckReply(ok, body) => {
+            let manual = s.update_manual_check
+            s.update_checking = false
+            s.update_manual_check = false
+            let now = cmds.time()
+            let trimmed = body.trim()
+            if !ok || trimmed.len() == 0 {
+                s.update_last_fail_at = now
+                save_config(s, mut cmds)
+                if manual {
+                    s.update_hint = "暂时无法检查"
+                    s.update_hint_seq += 1
+                    cmds.after(2000.0, .ClearUpdateHint(s.update_hint_seq))
+                }
+                return
+            }
+            let info = std.json.decode<UpdateInfo>(trimmed) catch { _ => UpdateInfo {} }
+            if info.versionCode <= 0 || info.versionName.trim().len() == 0 {
+                s.update_last_fail_at = now
+                save_config(s, mut cmds)
+                if manual {
+                    s.update_hint = "暂时无法检查"
+                    s.update_hint_seq += 1
+                    cmds.after(2000.0, .ClearUpdateHint(s.update_hint_seq))
+                }
+                return
+            }
+            s.update_last_check_at = now
+            s.update_info = info.clone()
+            let is_new = info.versionCode > APP_VERSION_CODE && info.versionCode != s.ignored_update_code
+            s.update_has_new = is_new
+            save_config(s, mut cmds)
+            if is_new {
+                s.update_hint = ""
+                s.update_hint_seq += 1
+                if manual {
+                    cmds.animate()
+                    s.update_modal_open = true
+                    cmds.haptic(.Success)
+                }
+            } else if manual {
+                s.update_hint = "已是最新"
+                s.update_hint_seq += 1
+                cmds.after(2000.0, .ClearUpdateHint(s.update_hint_seq))
+            }
+        }
+        .ClearUpdateHint(seq) => {
+            if seq == s.update_hint_seq {
+                s.update_hint = ""
+            }
+        }
+        .CloseUpdateModal => {
+            cmds.animate()
+            s.update_modal_open = false
+        }
+        .OpenUpdateDownload => {
+            let target = if s.update_info.releaseUrl.trim().len() > 0 {
+                s.update_info.releaseUrl.trim().clone()
+            } else {
+                s.update_info.apkUrl.trim().clone()
+            }
+            if target.len() > 0 {
+                s.pending_open_url = move target
+                s.open_url_req_id += 1
+                cmds.haptic(.Select)
+            }
+            cmds.animate()
+            s.update_modal_open = false
+        }
+        .OpenExternalUrlDone(rid) => {
+            if rid == s.open_url_req_id {
+                s.pending_open_url = ""
+            }
+        }
+        .IgnoreCurrentUpdate => {
+            if s.update_info.versionCode > 0 {
+                s.ignored_update_code = s.update_info.versionCode
+            }
+            s.update_has_new = false
+            s.update_modal_open = false
+            cmds.animate()
+            save_config(s, mut cmds)
+            cmds.haptic(.Light)
+        }
     }
 }
 
@@ -1527,8 +1660,8 @@ pub fn draw(s: State, mut v: native.View<Msg>) {
         v.call("load_config", "storage", "get", "[\"movie_config_v1\"]") { move r => .ConfigLoaded(r.ok, move r.body) }
     }
 
-    // Intercept Android full-screen gesture back on all sub-screens
-    if !(s.screen is .Home) {
+    // Intercept Android full-screen gesture back on all sub-screens or open update modal
+    if !(s.screen is .Home) || s.update_modal_open {
         v.listen("android_back", "movieHost", "hardwareBack", "[]") { move _ => .HardwareBack }
     }
 
@@ -1611,6 +1744,15 @@ pub fn draw(s: State, mut v: native.View<Msg>) {
         let payload = native.quoted(std.json.encode(rep))
         v.call("exp_rep_${s.report_export_req_id}", "movieHost", "exportReportImage", "[$payload]") { move r => .ExportReportImageReply(r.ok, move r.body) }
     }
+    if s.update_checking {
+        let flag = if s.update_manual_check { native.quoted("1") } else { native.quoted("0") }
+        v.call("upd_chk_${s.update_check_req_id}", "movieHost", "checkAppUpdate", "[$flag]") { move r => .UpdateCheckReply(r.ok, move r.body) }
+    }
+    if s.pending_open_url.len() > 0 {
+        let rid = s.open_url_req_id
+        let u = native.quoted(s.pending_open_url)
+        v.call("open_url_$rid", "movieHost", "openExternalUrl", "[$u]") { move _ => .OpenExternalUrlDone(rid) }
+    }
 
     v.col("root", native.Style { flex: 1.0, background: BG_PURE }) { v =>
         // Keep Home always mounted so returning from Detail/Search preserves exact scroll position
@@ -1635,6 +1777,57 @@ pub fn draw(s: State, mut v: native.View<Msg>) {
                     .ReportPicker => draw_report_picker(s, mut v)
                     .Settings => draw_settings(s, mut v)
                 }
+            }
+        }
+        if s.update_modal_open {
+            draw_update_modal(s, mut v)
+        }
+    }
+}
+
+priv fn draw_update_modal(s: State, mut v: native.View<Msg>) {
+    v.col("upd_modal", native.Style {
+        position: .Absolute
+        left: 0.0
+        right: 0.0
+        top: 0.0
+        bottom: 0.0
+        align: .Center
+        justify: .Center
+        padding_x: 24.0
+    }) { v =>
+        v.col("upd_backdrop", native.Style {
+            position: .Absolute
+            left: 0.0
+            right: 0.0
+            top: 0.0
+            bottom: 0.0
+            background: BG_PURE.fade(0.76)
+        }) { v =>
+            v.on_press(.CloseUpdateModal)
+        }
+        v.col("upd_card", native.Style {
+            width: 312.0
+            background: BG_SURFACE
+            radius: 18.0
+            border_width: 1.0
+            border_color: BORDER_HAIR
+            padding: 20.0
+            gap: 14.0
+        }) { v =>
+            v.col("upd_head", native.Style { gap: 4.0 }) { v =>
+                v.text("upd_title", "发现新版本", T_H2)
+                v.text("upd_ver", s.update_info.versionName.clone(), native.Style { font_size: 13.0, weight: .Semibold, color: INK_SECONDARY })
+            }
+            let notes_text = if s.update_info.notes.trim().len() > 0 {
+                s.update_info.notes.trim().clone()
+            } else {
+                "常规修复与体验优化"
+            }
+            v.text("upd_notes", notes_text, native.Style { font_size: 14.0, line_height: 21.0, color: INK_PRIMARY })
+            v.col("upd_acts", native.Style { gap: 8.0, padding_top: 4.0 }) { v =>
+                v.button("btn_upd_dl", "前往下载", .OpenUpdateDownload, S_BTN_WHITE)
+                v.button("btn_upd_ign", "忽略此版本", .IgnoreCurrentUpdate, S_BTN_GHOST)
             }
         }
     }
@@ -1850,6 +2043,17 @@ priv fn draw_home(s: State, mut v: native.View<Msg>) {
                         v.circle("d1", 10.5, 5.0, 2.0, dot)
                         v.line("l2", 2.0, 11.0, 14.0, 11.0, st)
                         v.circle("d2", 5.5, 11.0, 2.0, dot)
+                    }
+                    if s.update_has_new {
+                        v.col("upd_dot", native.Style {
+                            position: .Absolute
+                            top: 2.0
+                            right: 2.0
+                            width: 6.0
+                            height: 6.0
+                            radius: 3.0
+                            background: INK_PRIMARY
+                        }) { v => }
                     }
                 }
             }
@@ -2915,7 +3119,23 @@ priv fn draw_settings(s: State, mut v: native.View<Msg>) {
         }
 
         v.col("about_card", native.Style { padding_x: 4.0, padding_top: 8.0, gap: 4.0 }) { v =>
-            v.text("ab_ver", "Just Seen · $APP_VERSION", native.Style { font_size: 12.0, weight: .Semibold, color: INK_MUTED })
+            v.row("ab_ver_row", native.Style {
+                align: .Center
+                gap: 6.0
+                padding_y: 4.0
+                press_opacity: 0.65
+            }) { v =>
+                v.on_press(.TapVersionRow)
+                let ver_color = if s.update_has_new { INK_PRIMARY } else { INK_MUTED }
+                v.text("ab_ver", "Just Seen · $APP_VERSION", native.Style { font_size: 12.0, weight: .Semibold, color: ver_color })
+                if s.update_has_new {
+                    v.text("ab_ver_tag", "· 新版本 ↗", native.Style { font_size: 12.0, weight: .Semibold, color: INK_PRIMARY })
+                } else if s.update_checking && s.update_manual_check {
+                    v.text("ab_ver_tag", "· 检查中...", native.Style { font_size: 12.0, weight: .Medium, color: INK_MUTED })
+                } else if s.update_hint.len() > 0 {
+                    v.text("ab_ver_tag", "· ${s.update_hint}", native.Style { font_size: 12.0, weight: .Medium, color: INK_SECONDARY })
+                }
+            }
             v.text("ab_tmdb_cn", "本应用使用 TMDB API，但未获得 TMDB 的认可或认证。", native.Style { font_size: 11.0, line_height: 16.0, color: INK_MUTED })
             v.text("ab_tmdb_en", "This product uses the TMDB API but is not endorsed or certified by TMDB.", native.Style { font_size: 11.0, line_height: 16.0, color: INK_MUTED })
         }
