@@ -1,8 +1,8 @@
 <div align="center">
-  <img src="./assets/icon.png" alt="Just Seen Icon" width="96" height="96" />
+  <img src="./assets/splash-icon.png" alt="Just Seen Icon" width="108" height="108" />
   <h1>Just Seen</h1>
   <p><strong>极简深色、离线优先的个人电影与剧集观影记录 Android 应用</strong></p>
-  <p>A minimalist, dark-mode, offline-first personal movie &amp; TV series watch log for Android, built with <a href="https://blood-lang.org">Blood</a> and <a href="https://github.com/erkamyaman/blood-native">Blood Native</a>.</p>
+  <p>A minimalist, pure-dark, offline-first personal movie &amp; TV series watch log for Android, built with <a href="https://blood-lang.org">Blood</a> and <a href="https://github.com/erkamyaman/blood-native">Blood Native</a>.</p>
   <p>
     <a href="./LICENSE"><img src="https://img.shields.io/badge/License-MIT-blue.svg" alt="License: MIT" /></a>
     <img src="https://img.shields.io/badge/Platform-Android%209%2B%20(arm64--v8a)-3DDC84.svg" alt="Platform: Android 9+" />
@@ -15,11 +15,12 @@
 ## 核心特性
 
 - **只记「看过」，极致精简**：没有星级评分、短评、想看清单或社交信息流；每部作品只记录**观影日期**（具体日期 `YYYY-MM-DD` 或「未知日期」），剧集支持按季 / 篇名分别记录。
-- **纯黑高对比海报墙**：首页默认 3 列海报墙，可一键切换时间轴视图；支持 `全部 / 电影 / 剧集` 一级切换 + 动态二级类型筛选；自带右侧可拖动快速滚动轴（带年月胶囊）与点击顶部标题回顶。
+- **纯黑高对比海报墙 & 全 App 统一快速滑动轴**：首页默认 3 列海报墙，可一键切换时间轴视图；支持 `全部 / 电影 / 剧集` 一级切换 + 动态二级类型筛选；全 App 所有纵向页面统一关闭系统默认滚动条，改用右侧自绘极简可拖动快速滑动轴（海报墙带年月胶囊、滚动页带进度百分比），点击顶部标题平滑回顶。
 - **原产国高赞高清海报优先**：自动按作品原产国语言（`original_language`）从 TMDB 挑选高赞高清原版海报，兼顾精致度与全 App 视觉统一。
-- **统一搜片入口**：输入关键词实时过滤本地已看记录（支持片名、原名、导演/主创、年份、观影日期与季名），按需一键检索 TMDB 录入新片并高亮标注「已看过」。
-- **离线优先、本地隐私**：标记后立即将元数据快照存库并后台缓存海报到本地磁盘；无账号、无遥测、无云端同步，仅提供本地 **JSON 一键导入 / 导出**备份。
-- **观影报告与 9:16 长图导出**：支持按本月 / 本年 / 全部统计片量、观看次数、累计时长、类型分布、高频导演/主创与年代分布，一键导出 1080×1920 深色极简高清长图到手机相册。
+- **直觉化统一搜片入口**：输入关键词实时过滤本地已看记录（支持空格多词 AND 匹配，覆盖片名、原名、导演/主创、年份、观影日期与季名），按需一键检索 TMDB 录入新片；已看过条目直达本地详情，返回时保留原搜索词与结果且不抢弹键盘。
+- **离线优先、本地隐私**：标记后立即将元数据快照存库并后台缓存海报到本地磁盘；无账号、无遥测、无云端同步，仅提供本地 **JSON 一键导入 / 导出**备份；支持编辑页原地「重新匹配 TMDB 资料」应对条目变更或合并。
+- **观影报告与 9:16 长图导出**：支持按本月 / 本年 / 全部统计片量、观看次数、分级优雅时长换算、类型分布、高频导演/主创与年代分布；「精选海报墙」默认采用 4 维贝叶斯口碑与多样性评选，也支持自由挑选与排序（按周期独立保存），并静默保鲜评分与自动修复失效条目；一键导出 1080×1920 深色极简高清长图到手机相册。
+- **大字体与窄屏友好**：按系统 `font_scale` 自适应时间轴行高与顶栏控件尺寸，适配窄屏不折行错位，并配备极简恶搞风「脑洞爆米花」自适应图标、Android 13+ 系统单色主题图标与无缝深色启动页。
 
 ---
 
@@ -92,7 +93,7 @@ TMDB 页面会同时提供以下两种凭据，**Just Seen 均会自动识别，
 
 本项目采用基于 **UTC 时间的日历版本号（CalVer）**，而非传统的 `1.0 / 2.0`：
 
-- **对外版本号 / Git Tag / `versionName`**：`YYYY.MM.DD-HHMMZ`（例如 `2026.12.28-0547Z`，精确到 UTC 分钟，一目了然且单日多次发版不冲突）。
+- **对外版本号 / Git Tag / `versionName`**：`YYYY.MM.DD-HHMMZ`（例如 `2026.12.28-1710Z`，精确到 UTC 分钟，一目了然且单日多次发版不冲突）。
 - **Android `versionCode`**：对应同一 UTC 时刻的 Unix 分钟整数（`floor(utcMs / 60000)`），满足 Android 32 位有符号整数严格递增约束。
 
 ---
