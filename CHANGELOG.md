@@ -3,6 +3,17 @@
 All notable changes to **Just Seen** are documented in this file.  
 This project uses UTC Calendar Versioning (`YYYY.MM.DD-HHMMZ`).
 
+## [2026.12.29-1108Z]
+
+### Changed
+- **Obsidian Cinema ("放映室") Full UI Overhaul**: Completely rebuilt all 7 screens and shared overlays to balance extreme simplicity with refined visual depth — subtle obsidian surface elevation (`#070709 / #121216 / #17171D / #1C1C23`), low-opacity optical translucent hairlines, 3-tier concentric radius system, pill buttons replacing harsh rectangular blocks, circular glass top-bar icons, and tactile segmented controls.
+- **Immersive Movie Detail Hero Stage**: Added a GPU-composited ambient poster backdrop that softly dissolves into the obsidian canvas beneath a floating glass header bar and shadowed monograph poster, paired with compact metadata pills, watch stamp banner, grouped archive cards, and a timeline watch history.
+- **Bento Almanac Report & Matching 9:16 PNG Export**: Redesigned the in-app Watch Report and native Android Canvas 1080×1920 exporter (`ReportExporterModule.kt`) with top-lit Bento KPI cards, plush rounded pill genre bars, paired Director/Decade cards, and framed rounded poster galleries.
+- **Clean 1-Decimal TMDB Ratings**: Standardized all TMDB ratings across Search and Detail screens to clean 1-decimal precision (`format_rating_1dp`, e.g. `6.6` instead of `6.552`).
+
+### Performance
+- **120fps Virtualized List Guardrail**: Kept all virtualized list items (Home Poster Wall, Timeline Cards, and Report Poster Picker) strictly free of `shadow_blur` and gradient layers so 897+ title libraries stay smooth while scrolling and scrubbing.
+
 ## [2026.12.29-1004Z]
 
 ### Changed

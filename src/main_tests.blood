@@ -1,5 +1,12 @@
 namespace app
 
+test "format_rating_1dp rounds TMDB ratings cleanly" {
+    assert format_rating_1dp(6.552) == "6.6"
+    assert format_rating_1dp(8.0) == "8.0"
+    assert format_rating_1dp(7.94) == "7.9"
+    assert format_rating_1dp(0.0) == "—"
+}
+
 test "split_query_year extracts trailing 4-digit year" {
     let (q1, y1) = split_query_year("沙丘 2021")
     assert q1 == "沙丘"

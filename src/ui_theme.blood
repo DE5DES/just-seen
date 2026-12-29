@@ -1,109 +1,155 @@
 namespace app
 
-// Cinema Archive ("暗房编目") minimalist palette
-// Strictly pure black + warm archival paper white + two neutral grays + icon-matched crimson
-pub const BG_PURE: native.Color = native.rgb(0x000000)
-pub const BG_WELL: native.Color = native.rgb(0x0C0C0E)
-pub const BG_SURFACE: native.Color = native.rgb(0x121215)
-pub const BG_ELEVATED: native.Color = native.rgb(0x1B1B1F)
-pub const RULE_HAIR: native.Color = native.rgb(0x1E1E22)
-pub const RULE_STRONG: native.Color = native.rgb(0x2E2E35)
+// Obsidian Cinema ("放映室") design system
+// Extreme simplicity without looking unfinished: subtle obsidian surface elevation,
+// optical translucent hairlines, generous pill/card geometry, and zero scroll-list overhead.
 
-pub const INK_PRIMARY: native.Color = native.rgb(0xF4F4F2)
-pub const INK_SECONDARY: native.Color = native.rgb(0x8E8E93)
-pub const INK_MUTED: native.Color = native.rgb(0x525258)
+// --- Surface Elevation Scale ---
+pub const BG_CANVAS: native.Color = native.rgb(0x070709)
+pub const BG_WELL: native.Color = native.rgb(0x0D0D11)
+pub const BG_CARD: native.Color = native.rgb(0x121216)
+pub const BG_CARD_TOP: native.Color = native.rgb(0x17171D)
+pub const BG_ELEVATED: native.Color = native.rgb(0x1C1C23)
+pub const BG_ELEVATED_TOP: native.Color = native.rgb(0x23232C)
 
-// Signature single accent matching the skull-popcorn icon's crimson cut
+// Legacy alias kept for compatibility with any shared references
+pub const BG_PURE: native.Color = BG_CANVAS
+pub const BG_SURFACE: native.Color = BG_CARD
+
+// --- Optical Translucent Hairlines (never harsh solid gray) ---
+pub const BORDER_HAIR: native.Color = native.WHITE.fade(0.07)
+pub const BORDER_SUBTLE: native.Color = native.WHITE.fade(0.11)
+pub const BORDER_STRONG: native.Color = native.WHITE.fade(0.18)
+pub const RULE_HAIR: native.Color = native.WHITE.fade(0.06)
+pub const RULE_STRONG: native.Color = native.WHITE.fade(0.13)
+
+// --- 4-Tier Ink Hierarchy ---
+pub const INK_PRIMARY: native.Color = native.rgb(0xF5F5F7)
+pub const INK_SECONDARY: native.Color = native.rgb(0xA1A1AA)
+pub const INK_TERTIARY: native.Color = native.rgb(0x71717A)
+pub const INK_MUTED: native.Color = native.rgb(0x52525B)
+
+// --- Single Restrained Accent (Icon Crimson) ---
 pub const ACCENT_RED: native.Color = native.rgb(0xE5191A)
-pub const ACCENT_RED_SOFT: native.Color = native.rgb(0x260D0E)
-pub const ACCENT_RED_INK: native.Color = native.rgb(0xFF6364)
+pub const ACCENT_RED_BRIGHT: native.Color = native.rgb(0xF23A3B)
+pub const ACCENT_RED_SOFT: native.Color = ACCENT_RED.fade(0.14)
+pub const ACCENT_RED_INK: native.Color = native.rgb(0xFF6B6B)
+pub const GOLD_STAR: native.Color = native.rgb(0xE5C07B)
 
-// Typography — crisp editorial hierarchy with tabular monospace for archival metadata
-pub const T_BRAND: native.Style = native.Style { font_size: 23.0, line_height: 28.0, weight: .Bold, color: INK_PRIMARY, letter_spacing: -0.6 }
-pub const T_H1: native.Style = native.Style { font_size: 26.0, line_height: 32.0, weight: .Bold, color: INK_PRIMARY, letter_spacing: -0.6 }
-pub const T_H2: native.Style = native.Style { font_size: 17.0, line_height: 22.0, weight: .Bold, color: INK_PRIMARY, letter_spacing: -0.3 }
-pub const T_TITLE: native.Style = native.Style { font_size: 15.0, line_height: 21.0, weight: .Bold, color: INK_PRIMARY, letter_spacing: -0.1 }
-pub const T_BODY: native.Style = native.Style { font_size: 14.0, line_height: 22.0, weight: .Regular, color: INK_PRIMARY }
-pub const T_SUB: native.Style = native.Style { font_size: 12.5, line_height: 18.0, weight: .Medium, color: INK_SECONDARY }
-pub const T_MICRO: native.Style = native.Style { font_size: 11.0, line_height: 15.0, weight: .Medium, color: INK_MUTED }
-pub const T_EYEBROW: native.Style = native.Style { font_size: 11.0, line_height: 15.0, weight: .Bold, color: INK_MUTED, letter_spacing: 1.0 }
+// --- Typography Hierarchy ---
+pub const T_H1: native.Style = native.Style { font_size: 26.0, line_height: 33.0, weight: .Bold, color: INK_PRIMARY, letter_spacing: -0.6 }
+pub const T_H2: native.Style = native.Style { font_size: 17.0, line_height: 23.0, weight: .Bold, color: INK_PRIMARY, letter_spacing: -0.3 }
+pub const T_TITLE: native.Style = native.Style { font_size: 15.0, line_height: 21.0, weight: .Semibold, color: INK_PRIMARY, letter_spacing: -0.15 }
+pub const T_BODY: native.Style = native.Style { font_size: 14.5, line_height: 24.0, weight: .Regular, color: INK_PRIMARY.fade(0.88) }
+pub const T_SUB: native.Style = native.Style { font_size: 13.0, line_height: 19.0, weight: .Medium, color: INK_SECONDARY }
+pub const T_LABEL: native.Style = native.Style { font_size: 12.0, line_height: 16.0, weight: .Semibold, color: INK_TERTIARY, letter_spacing: 0.4 }
+pub const T_MICRO: native.Style = native.Style { font_size: 11.0, line_height: 15.0, weight: .Medium, color: INK_TERTIARY }
 
-// Pure ASCII/numeric monospace styles (kept separate from CJK strings for crisp Android baseline alignment)
+// Pure ASCII/numeric monospace styles (never mix CJK inside Mono for crisp Android baselines)
 pub const T_MONO: native.Style = native.Style { font_size: 13.0, line_height: 18.0, weight: .Semibold, color: INK_PRIMARY, font: .Mono, tabular: true }
 pub const T_MONO_SUB: native.Style = native.Style { font_size: 12.0, line_height: 16.0, weight: .Medium, color: INK_SECONDARY, font: .Mono, tabular: true }
-pub const T_MONO_MICRO: native.Style = native.Style { font_size: 11.0, line_height: 15.0, weight: .Medium, color: INK_MUTED, font: .Mono, tabular: true }
+pub const T_MONO_MICRO: native.Style = native.Style { font_size: 11.0, line_height: 15.0, weight: .Medium, color: INK_TERTIARY, font: .Mono, tabular: true }
 
-// Frameless / hairline surfaces — no rounded border-box clutter
-pub const S_SECTION: native.Style = native.Style {
-    padding_top: 18.0
-    padding_bottom: 18.0
-    gap: 12.0
-    border_top: 1.0
-    border_color: RULE_HAIR
+// --- Obsidian Card Surfaces (top-lit matte gradient + optical hairline) ---
+pub const S_CARD: native.Style = native.Style {
+    background: BG_CARD_TOP
+    gradient_to: BG_CARD
+    gradient_angle: 180.0
+    radius: 18.0
+    padding: 18.0
+    gap: 14.0
+    border_width: 1.0
+    border_color: BORDER_HAIR
 }
 
+pub const S_CARD_COMPACT: native.Style = native.Style {
+    background: BG_CARD_TOP
+    gradient_to: BG_CARD
+    gradient_angle: 180.0
+    radius: 16.0
+    padding: 16.0
+    gap: 12.0
+    border_width: 1.0
+    border_color: BORDER_HAIR
+}
+
+// --- Recessed Input Wells (darker than surrounding card, invites typing) ---
 pub const S_INPUT: native.Style = native.Style {
     background: BG_WELL
     color: INK_PRIMARY
     font_size: 14.5
     weight: .Medium
-    padding_x: 13.0
-    padding_y: 11.0
-    radius: 6.0
-    border_bottom: 1.0
-    border_color: RULE_STRONG
+    padding_x: 14.0
+    padding_y: 12.0
+    radius: 12.0
+    border_width: 1.0
+    border_color: BORDER_SUBTLE
 }
 
 pub const S_INPUT_MONO: native.Style = native.Style {
     background: BG_WELL
     color: INK_PRIMARY
-    font_size: 14.5
+    font_size: 14.0
     weight: .Semibold
     font: .Mono
     tabular: true
-    padding_x: 13.0
-    padding_y: 11.0
-    radius: 6.0
-    border_bottom: 1.0
-    border_color: RULE_STRONG
+    padding_x: 14.0
+    padding_y: 12.0
+    radius: 12.0
+    border_width: 1.0
+    border_color: BORDER_SUBTLE
 }
 
-// High-contrast archival white primary CTA (keeps crimson surgical and precious)
+// --- Refined Pill & Capsule Buttons (no harsh square white bricks) ---
 pub const S_BTN_PRIMARY: native.Style = native.Style {
     background: INK_PRIMARY
-    color: BG_PURE
-    font_size: 14.0
+    color: BG_CANVAS
+    font_size: 14.5
     weight: .Bold
+    padding_x: 20.0
+    padding_y: 13.0
+    radius: 999.0
+    press_scale: 0.97
+    press_opacity: 0.88
+}
+
+pub const S_BTN_PILL_LIGHT: native.Style = native.Style {
+    background: INK_PRIMARY
+    color: BG_CANVAS
+    font_size: 13.0
+    weight: .Bold
+    padding_x: 15.0
+    padding_y: 9.0
+    radius: 999.0
+    press_scale: 0.96
+    press_opacity: 0.86
+}
+
+pub const S_BTN_GLASS: native.Style = native.Style {
+    background: native.WHITE.fade(0.08)
+    color: INK_PRIMARY
+    font_size: 13.5
+    weight: .Semibold
     padding_x: 16.0
     padding_y: 12.0
-    radius: 6.0
-    press_scale: 0.98
-    press_opacity: 0.85
-}
-
-pub const S_BTN_WHITE: native.Style = native.Style {
-    background: INK_PRIMARY
-    color: BG_PURE
-    font_size: 13.0
-    weight: .Bold
-    padding_x: 13.0
-    padding_y: 9.0
-    radius: 6.0
+    radius: 999.0
+    border_width: 1.0
+    border_color: BORDER_SUBTLE
     press_scale: 0.97
-    press_opacity: 0.85
+    press_opacity: 0.72
 }
 
-pub const S_BTN_OUTLINE: native.Style = native.Style {
-    background: native.CLEAR
+pub const S_BTN_GLASS_SM: native.Style = native.Style {
+    background: native.WHITE.fade(0.08)
     color: INK_PRIMARY
-    font_size: 13.0
+    font_size: 12.5
     weight: .Semibold
     padding_x: 13.0
-    padding_y: 9.0
-    radius: 6.0
+    padding_y: 8.0
+    radius: 999.0
     border_width: 1.0
-    border_color: RULE_STRONG
-    press_scale: 0.97
+    border_color: BORDER_SUBTLE
+    press_scale: 0.96
     press_opacity: 0.72
 }
 
@@ -112,82 +158,90 @@ pub const S_BTN_TEXT: native.Style = native.Style {
     color: INK_SECONDARY
     font_size: 13.0
     weight: .Semibold
-    padding_x: 8.0
+    padding_x: 10.0
     padding_y: 8.0
-    radius: 6.0
+    radius: 999.0
     press_opacity: 0.55
 }
 
 pub const S_BTN_DANGER: native.Style = native.Style {
-    background: native.CLEAR
+    background: ACCENT_RED_SOFT
     color: ACCENT_RED_INK
-    font_size: 13.0
+    font_size: 13.5
     weight: .Semibold
-    padding_x: 12.0
-    padding_y: 12.0
-    radius: 6.0
+    padding_x: 18.0
+    padding_y: 13.0
+    radius: 999.0
     border_width: 1.0
-    border_color: ACCENT_RED.fade(0.32)
-    press_scale: 0.98
-    press_opacity: 0.75
+    border_color: ACCENT_RED.fade(0.24)
+    press_scale: 0.97
+    press_opacity: 0.78
 }
 
-// Flat minimal option toggle (used in Editor date mode & TV season chips)
+// --- Pill Chips (Editor season selector & Genre filter strip) ---
 pub fn chip_style(active: bool) -> native.Style {
     if active {
         native.Style {
             background: INK_PRIMARY
-            color: BG_PURE
+            color: BG_CANVAS
             font_size: 12.5
             weight: .Bold
-            padding_x: 12.0
+            padding_x: 14.0
             padding_y: 8.0
-            radius: 5.0
-            press_scale: 0.97
+            radius: 999.0
+            press_scale: 0.96
         }
     } else {
         native.Style {
-            background: BG_WELL
+            background: native.WHITE.fade(0.05)
             color: INK_SECONDARY
             font_size: 12.5
             weight: .Medium
-            padding_x: 12.0
+            padding_x: 14.0
             padding_y: 8.0
-            radius: 5.0
+            radius: 999.0
             border_width: 1.0
-            border_color: RULE_HAIR
-            press_scale: 0.97
+            border_color: BORDER_HAIR
+            press_scale: 0.96
         }
     }
 }
 
-// Bare editorial genre filter text item (no oval pill clutter)
 pub fn sub_chip_style(active: bool) -> native.Style {
     if active {
         native.Style {
-            background: native.CLEAR
-            color: INK_PRIMARY
-            font_size: 12.5
+            background: INK_PRIMARY
+            color: BG_CANVAS
+            font_size: 12.0
             weight: .Bold
-            padding_x: 2.0
-            padding_y: 5.0
-            border_bottom: 1.5
-            border_color: ACCENT_RED
-            press_opacity: 0.65
+            padding_x: 12.0
+            padding_y: 6.0
+            radius: 999.0
+            press_scale: 0.96
         }
     } else {
         native.Style {
-            background: native.CLEAR
-            color: INK_MUTED
-            font_size: 12.5
+            background: BG_CARD
+            color: INK_SECONDARY
+            font_size: 12.0
             weight: .Medium
-            padding_x: 2.0
-            padding_y: 5.0
-            border_bottom: 1.5
-            border_color: native.CLEAR
-            press_opacity: 0.65
+            padding_x: 12.0
+            padding_y: 6.0
+            radius: 999.0
+            border_width: 1.0
+            border_color: BORDER_HAIR
+            press_scale: 0.96
         }
     }
+}
+
+// Format TMDB rating cleanly to 1 decimal place (e.g. 6.552 -> "6.6", 8.0 -> "8.0")
+pub fn format_rating_1dp(score: f64) -> str {
+    if score <= 0.0 { return "—" }
+    let tenths = (score * 10.0 + 0.5).to_i64()
+    let whole = tenths / 10
+    let frac = tenths % 10
+    "$whole.$frac"
 }
 
 // Cinephile brand wordmark ("Just Seen", Instrument Serif Italic, SIL OFL 1.1)
