@@ -47,44 +47,23 @@ class ReportExporterModule(private val reactContext: ReactApplicationContext) :
     val bmp = Bitmap.createBitmap(w, h, Bitmap.Config.ARGB_8888)
     val canvas = Canvas(bmp)
 
-    // Obsidian Cinema ("放映室") palette — deep obsidian canvas, top-lit cards, optical translucent hairlines
-    val cBg = Color.parseColor("#070709")
-    val cGlowTop = Color.parseColor("#16161F")
-    val cCardTop = Color.parseColor("#17171D")
-    val cCardBot = Color.parseColor("#111115")
-    val cTrack = Color.parseColor("#212129")
-    val cBorder = Color.argb(20, 255, 255, 255)
-    val cBorderPoster = Color.argb(28, 255, 255, 255)
-    val cWhite = Color.parseColor("#F5F5F7")
-    val cSub = Color.parseColor("#A1A1AA")
-    val cTert = Color.parseColor("#71717A")
-    val cRed = Color.parseColor("#E5191A")
-    val cRedBright = Color.parseColor("#F23A3B")
+    // Raw Monolith ("黑水泥放映档案") palette — pure pitch black, solid 2px architectural grid lines,
+    // 0px square geometry, crimson blood accent, crisp warm off-white ink. Zero gradients, zero glass.
+    val cBg = Color.parseColor("#000000")
+    val cPanel = Color.parseColor("#121214")
+    val cLine = Color.parseColor("#242428")
+    val cWhite = Color.parseColor("#F2F0EA")
+    val cSub = Color.parseColor("#9A9AA0")
+    val cTert = Color.parseColor("#66666C")
+    val cRed = Color.parseColor("#E01A1A")
 
-    // Deep obsidian canvas + subtle cinema projector top ambient falloff
     canvas.drawColor(cBg)
-    val ambientPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
-      shader = RadialGradient(
-        w * 0.5f, 0f, w * 0.85f,
-        intArrayOf(cGlowTop, cBg),
-        floatArrayOf(0f, 1f),
-        Shader.TileMode.CLAMP
-      )
-    }
-    canvas.drawRect(0f, 0f, w.toFloat(), 620f, ambientPaint)
 
     val padX = 64f
     val contentW = w - padX * 2f
-    val cardR = 32f
-    val cardGap = 24f
 
-    val borderPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
-      color = cBorder
-      style = Paint.Style.STROKE
-      strokeWidth = 2f
-    }
-    val posterBorderPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
-      color = cBorderPoster
+    val linePaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+      color = cLine
       style = Paint.Style.STROKE
       strokeWidth = 2f
     }
@@ -99,10 +78,6 @@ class ReportExporterModule(private val reactContext: ReactApplicationContext) :
       color = cWhite
       typeface = Typeface.create(Typeface.SANS_SERIF, Typeface.NORMAL)
     }
-    val serifItalic = Paint(Paint.ANTI_ALIAS_FLAG).apply {
-      color = cWhite
-      typeface = Typeface.create(Typeface.SERIF, Typeface.ITALIC)
-    }
     val monoBold = Paint(Paint.ANTI_ALIAS_FLAG).apply {
       color = cWhite
       typeface = Typeface.create(Typeface.MONOSPACE, Typeface.BOLD)
@@ -112,117 +87,121 @@ class ReportExporterModule(private val reactContext: ReactApplicationContext) :
       typeface = Typeface.create(Typeface.MONOSPACE, Typeface.NORMAL)
     }
 
-    fun drawObsidianCard(rect: RectF, radius: Float = cardR) {
-      val cardPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
-        style = Paint.Style.FILL
-        shader = LinearGradient(
-          rect.left, rect.top, rect.left, rect.bottom,
-          cCardTop, cCardBot, Shader.TileMode.CLAMP
-        )
-      }
-      canvas.drawRoundRect(rect, radius, radius, cardPaint)
-      canvas.drawRoundRect(rect, radius, radius, borderPaint)
-    }
-
     fun drawRightText(text: String, rightX: Float, baselineY: Float, paint: Paint) {
       val tw = paint.measureText(text)
       canvas.drawText(text, rightX - tw, baselineY, paint)
     }
 
-    // 1. Clean Masthead (no AI dot eyebrow)
-    var y = 104f
-    serifItalic.color = cSub
-    serifItalic.textSize = 36f
-    canvas.drawText("Just Seen", padX, y, serifItalic)
+    fun drawSectionTag(label: String, x: Float, baselineY: Float) {
+      fillPaint.color = cRed
+      canvas.drawRect(x, baselineY - 17f, x + 12f, baselineY - 5f, fillPaint)
+      sansBold.color = cSub
+      sansBold.textSize = 23f
+      canvas.drawText(label, x + 24f, baselineY, sansBold)
+    }
+
+    // 1. Top Masthead: D1 35mm Wordmark + Generated Date + 2px Solid Formwork Seam
+    var y = 66f
+    val wmBmp = loadAssetBitmap("wordmark-d1.png")
+    if (wmBmp != null) {
+      val targetH = 54f
+      val targetW = targetH * (wmBmp.width.toFloat() / wmBmp.height.toFloat())
+      val dst = RectF(padX, y, padX + targetW, y + targetH)
+      canvas.drawBitmap(wmBmp, null, dst, Paint(Paint.ANTI_ALIAS_FLAG or Paint.FILTER_BITMAP_FLAG))
+      wmBmp.recycle()
+    } else {
+      sansBold.color = cWhite
+      sansBold.textSize = 44f
+      canvas.drawText("JUST SEEN", padX, y + 42f, sansBold)
+    }
 
     val generatedDate = data.optString("generated_date", "")
     if (generatedDate.isNotBlank()) {
-      monoReg.color = cTert
-      monoReg.textSize = 23f
-      drawRightText(generatedDate, padX + contentW, y - 2f, monoReg)
+      monoBold.color = cSub
+      monoBold.textSize = 24f
+      val dateW = monoBold.measureText(generatedDate)
+      drawRightText(generatedDate, padX + contentW, y + 36f, monoBold)
+      fillPaint.color = cRed
+      canvas.drawRect(padX + contentW - dateW - 26f, y + 21f, padX + contentW - dateW - 14f, y + 33f, fillPaint)
     }
 
     y += 78f
+    canvas.drawLine(padX, y, padX + contentW, y, linePaint)
+
+    // Period Dossier Heading
+    y += 76f
     sansBold.color = cWhite
     sansBold.textSize = 62f
     val periodTitle = data.optString("period_title", "观影报告")
     canvas.drawText(periodTitle, padX, y, sansBold)
 
-    y += 46f
+    y += 44f
     sansMed.color = cSub
-    sansMed.textSize = 26f
+    sansMed.textSize = 25f
     val movieCount = data.optInt("movie_count", 0)
     val tvCount = data.optInt("tv_count", 0)
     val totalWatches = data.optInt("total_watches", 0)
-    canvas.drawText("电影 $movieCount 部  ·  剧集 $tvCount 部  ·  累计 $totalWatches 次", padX, y, sansMed)
+    canvas.drawText("电影 $movieCount 部  /  剧集 $tvCount 部  /  累计 $totalWatches 次", padX, y, sansMed)
 
-    // 2. Dual Obsidian Bento KPI Cards
+    // 2. Dual Architectural KPI Matrix (0px corners, single 2px outer frame + center divider)
     y += 38f
-    val kpiH = 206f
-    val kpiW = (contentW - cardGap) / 2f
-    val leftRect = RectF(padX, y, padX + kpiW, y + kpiH)
-    val rightRect = RectF(padX + kpiW + cardGap, y, padX + contentW, y + kpiH)
-    drawObsidianCard(leftRect)
-    drawObsidianCard(rightRect)
+    val kpiH = 196f
+    val midX = padX + contentW / 2f
+    val kpiRect = RectF(padX, y, padX + contentW, y + kpiH)
+    canvas.drawRect(kpiRect, linePaint)
+    canvas.drawLine(midX, y, midX, y + kpiH, linePaint)
 
-    val cardPad = 34f
+    val cellPad = 32f
     // Left KPI
-    sansBold.color = cTert
-    sansBold.textSize = 23f
-    canvas.drawText("总计观看", leftRect.left + cardPad, leftRect.top + 52f, sansBold)
+    sansBold.color = cSub
+    sansBold.textSize = 22f
+    canvas.drawText("总计观看", padX + cellPad, y + 48f, sansBold)
 
     val totalCount = data.optInt("total_count", 0)
     val countStr = "$totalCount"
     monoBold.color = cWhite
-    monoBold.textSize = 74f
-    canvas.drawText(countStr, leftRect.left + cardPad, leftRect.top + 134f, monoBold)
+    monoBold.textSize = 72f
+    canvas.drawText(countStr, padX + cellPad, y + 128f, monoBold)
     val countW = monoBold.measureText(countStr)
-    sansMed.color = cSub
-    sansMed.textSize = 28f
-    canvas.drawText("部", leftRect.left + cardPad + countW + 10f, leftRect.top + 132f, sansMed)
+    sansBold.color = cSub
+    sansBold.textSize = 26f
+    canvas.drawText("部", padX + cellPad + countW + 10f, y + 126f, sansBold)
 
     sansMed.color = cTert
     sansMed.textSize = 22f
-    canvas.drawText("累计观看 $totalWatches 次", leftRect.left + cardPad, leftRect.top + 176f, sansMed)
+    canvas.drawText("累计观看 $totalWatches 次", padX + cellPad, y + 168f, sansMed)
 
     // Right KPI
-    sansBold.color = cTert
-    sansBold.textSize = 23f
-    canvas.drawText("累计时长", rightRect.left + cardPad, rightRect.top + 52f, sansBold)
+    sansBold.color = cSub
+    sansBold.textSize = 22f
+    canvas.drawText("累计时长", midX + cellPad, y + 48f, sansBold)
 
     val totalMin = data.optLong("total_minutes", 0L)
     val durMain = data.optString("duration_main", "").ifBlank { formatDurationMain(totalMin) }
     val durSub = data.optString("duration_sub", "").ifBlank { formatDurationSub(totalMin, totalCount) }
     sansBold.color = cWhite
     sansBold.textSize = if (durMain.length > 8) 44f else 54f
-    canvas.drawText(durMain, rightRect.left + cardPad, rightRect.top + 130f, sansBold)
+    canvas.drawText(durMain, midX + cellPad, y + 124f, sansBold)
 
     sansMed.color = cTert
     sansMed.textSize = 22f
-    canvas.drawText(durSub, rightRect.left + cardPad, rightRect.top + 176f, sansMed)
+    canvas.drawText(durSub, midX + cellPad, y + 168f, sansMed)
 
-    y += kpiH + cardGap
+    y += kpiH + 40f
 
-    // 3. Top Genres Card (Plush Pill Progress Bars)
+    // 3. Top Genres Section (0px square bars, solid Blood Red Top 1)
+    canvas.drawLine(padX, y, padX + contentW, y, linePaint)
+    y += 46f
+    drawSectionTag("类型分布", padX, y)
+
     val genres = data.optJSONArray("top_genres") ?: JSONArray()
     val genreRows = min(genres.length(), 5)
-    val genCardH = if (genreRows == 0) 136f else 84f + genreRows * 60f + 16f
-    val genRect = RectF(padX, y, padX + contentW, y + genCardH)
-    drawObsidianCard(genRect)
-
-    val innerL = genRect.left + cardPad
-    val innerR = genRect.right - cardPad
-    val innerW = innerR - innerL
-    var gy = genRect.top + 52f
-    sansBold.color = cTert
-    sansBold.textSize = 23f
-    canvas.drawText("类型分布", innerL, gy, sansBold)
-
-    gy += 44f
+    y += 44f
     if (genreRows == 0) {
       sansMed.color = cTert
       sansMed.textSize = 24f
-      canvas.drawText("暂无类型统计数据", innerL, gy, sansMed)
+      canvas.drawText("暂无类型统计数据", padX, y, sansMed)
+      y += 44f
     } else {
       val maxVal = max(1, genres.optJSONObject(0)?.optInt("count", 1) ?: 1)
       for (i in 0 until genreRows) {
@@ -233,67 +212,54 @@ class ReportExporterModule(private val reactContext: ReactApplicationContext) :
         if (i < 2) {
           sansBold.color = cWhite
           sansBold.textSize = 25f
-          canvas.drawText(label, innerL, gy, sansBold)
+          canvas.drawText(label, padX, y, sansBold)
         } else {
           sansMed.color = cSub
           sansMed.textSize = 25f
-          canvas.drawText(label, innerL, gy, sansMed)
+          canvas.drawText(label, padX, y, sansMed)
         }
 
-        monoBold.color = if (i == 0) cWhite else cSub
+        monoBold.color = if (i == 0) cRed else cSub
         monoBold.textSize = 23f
-        drawRightText("$cnt", innerR, gy, monoBold)
+        drawRightText("$cnt", padX + contentW, y, monoBold)
 
-        val barTop = gy + 14f
-        val barH = 12f
-        val barR = barH / 2f
-        fillPaint.shader = null
-        fillPaint.color = cTrack
-        canvas.drawRoundRect(RectF(innerL, barTop, innerR, barTop + barH), barR, barR, fillPaint)
+        val barTop = y + 14f
+        val barH = 11f
+        fillPaint.color = cPanel
+        canvas.drawRect(padX, barTop, padX + contentW, barTop + barH, fillPaint)
 
         val ratio = cnt.toFloat() / maxVal.toFloat()
-        val fillW = max(18f, innerW * ratio)
-        val fillRect = RectF(innerL, barTop, innerL + fillW, barTop + barH)
-        if (i == 0) {
-          fillPaint.shader = LinearGradient(fillRect.left, fillRect.top, fillRect.right, fillRect.top, cRed, cRedBright, Shader.TileMode.CLAMP)
-        } else {
-          fillPaint.shader = null
-          fillPaint.color = when (i) {
-            1 -> cWhite
-            2 -> Color.argb(170, 245, 245, 247)
-            else -> Color.argb(115, 245, 245, 247)
-          }
+        val fillW = max(14f, contentW * ratio)
+        fillPaint.color = when (i) {
+          0 -> cRed
+          1 -> cWhite
+          2 -> cSub
+          else -> cTert
         }
-        canvas.drawRoundRect(fillRect, barR, barR, fillPaint)
-        fillPaint.shader = null
+        canvas.drawRect(padX, barTop, padX + fillW, barTop + barH, fillPaint)
 
-        gy += 60f
+        y += 58f
       }
     }
 
-    y += genCardH + cardGap
+    y += 12f
 
-    // 4. Dual Bento Cards: Directors & Decades
+    // 4. Dual Architectural Grid: Directors & Decades
     val directors = data.optJSONArray("top_directors") ?: JSONArray()
     val decades = data.optJSONArray("top_decades") ?: JSONArray()
     val subRows = max(1, max(min(directors.length(), 4), min(decades.length(), 4)))
-    val dualH = 90f + subRows * 48f + 16f
-    val dirRect = RectF(padX, y, padX + kpiW, y + dualH)
-    val decRect = RectF(padX + kpiW + cardGap, y, padX + contentW, y + dualH)
-    drawObsidianCard(dirRect)
-    drawObsidianCard(decRect)
+    val dualH = 82f + subRows * 46f + 16f
+    canvas.drawRect(RectF(padX, y, padX + contentW, y + dualH), linePaint)
+    canvas.drawLine(midX, y, midX, y + dualH, linePaint)
 
     // Left: Directors
-    sansBold.color = cTert
-    sansBold.textSize = 23f
-    canvas.drawText("高频导演 / 主创", dirRect.left + cardPad, dirRect.top + 52f, sansBold)
-
+    drawSectionTag("高频导演", padX + cellPad, y + 48f)
     if (directors.length() == 0) {
       sansMed.color = cTert
       sansMed.textSize = 23f
-      canvas.drawText("暂无记录", dirRect.left + cardPad, dirRect.top + 108f, sansMed)
+      canvas.drawText("暂无记录", padX + cellPad, y + 102f, sansMed)
     } else {
-      var dy = dirRect.top + 106f
+      var dy = y + 100f
       for (i in 0 until min(directors.length(), 4)) {
         val obj = directors.optJSONObject(i) ?: continue
         val name = truncateText(obj.optString("label", ""), 10)
@@ -301,30 +267,27 @@ class ReportExporterModule(private val reactContext: ReactApplicationContext) :
         if (i == 0) {
           sansBold.color = cWhite
           sansBold.textSize = 24f
-          canvas.drawText(name, dirRect.left + cardPad, dy, sansBold)
+          canvas.drawText(name, padX + cellPad, dy, sansBold)
         } else {
           sansMed.color = cSub
           sansMed.textSize = 24f
-          canvas.drawText(name, dirRect.left + cardPad, dy, sansMed)
+          canvas.drawText(name, padX + cellPad, dy, sansMed)
         }
-        monoBold.color = if (i == 0) cRedBright else cTert
+        monoBold.color = if (i == 0) cRed else cTert
         monoBold.textSize = 23f
-        drawRightText("$cnt", dirRect.right - cardPad, dy, monoBold)
-        dy += 48f
+        drawRightText("$cnt", midX - cellPad, dy, monoBold)
+        dy += 46f
       }
     }
 
     // Right: Decades
-    sansBold.color = cTert
-    sansBold.textSize = 23f
-    canvas.drawText("年代分布", decRect.left + cardPad, decRect.top + 52f, sansBold)
-
+    drawSectionTag("年代分布", midX + cellPad, y + 48f)
     if (decades.length() == 0) {
       sansMed.color = cTert
       sansMed.textSize = 23f
-      canvas.drawText("暂无记录", decRect.left + cardPad, decRect.top + 108f, sansMed)
+      canvas.drawText("暂无记录", midX + cellPad, y + 102f, sansMed)
     } else {
-      var dy = decRect.top + 106f
+      var dy = y + 100f
       for (i in 0 until min(decades.length(), 4)) {
         val obj = decades.optJSONObject(i) ?: continue
         val dec = obj.optString("label", "")
@@ -332,40 +295,35 @@ class ReportExporterModule(private val reactContext: ReactApplicationContext) :
         if (i == 0) {
           monoBold.color = cWhite
           monoBold.textSize = 23f
-          canvas.drawText(dec, decRect.left + cardPad, dy, monoBold)
+          canvas.drawText(dec, midX + cellPad, dy, monoBold)
         } else {
           monoReg.color = cSub
           monoReg.textSize = 23f
-          canvas.drawText(dec, decRect.left + cardPad, dy, monoReg)
+          canvas.drawText(dec, midX + cellPad, dy, monoReg)
         }
         monoBold.color = if (i == 0) cWhite else cTert
         monoBold.textSize = 23f
-        drawRightText("$cnt", decRect.right - cardPad, dy, monoBold)
-        dy += 48f
+        drawRightText("$cnt", padX + contentW - cellPad, dy, monoBold)
+        dy += 46f
       }
     }
 
-    y += dualH + cardGap
+    y += dualH + 38f
 
-    // 5. Featured Poster Gallery Card
+    // 5. Featured 0px Square Poster Wall (tight 12px black concrete seams)
+    canvas.drawLine(padX, y, padX + contentW, y, linePaint)
+    y += 44f
+    drawSectionTag("精选海报墙", padX, y)
+
     val posters = data.optJSONArray("posters") ?: JSONArray()
-    val footerTop = h - 88f
-    val wallRect = RectF(padX, y, padX + contentW, footerTop - 16f)
-    drawObsidianCard(wallRect)
-
-    sansBold.color = cTert
-    sansBold.textSize = 23f
-    canvas.drawText("精选海报墙", wallRect.left + cardPad, wallRect.top + 50f, sansBold)
-
-    val gridTop = wallRect.top + 74f
-    val gridPadX = cardPad
-    val gridW = wallRect.width() - gridPadX * 2f
-    val availH = wallRect.bottom - gridTop - 28f
+    val gridTop = y + 26f
+    val footerLineY = h - 94f
+    val availH = footerLineY - gridTop - 26f
     val countToDraw = min(posters.length(), 6)
     val cols = max(1, min(countToDraw, 3))
-    val pGap = 18f
+    val pGap = 12f
     val rowsToShow = if (countToDraw > 3) 2 else 1
-    val maxTileWByWidth = (gridW - pGap * (3 - 1)) / 3f
+    val maxTileWByWidth = (contentW - pGap * 2f) / 3f
     val maxTileHByHeight = (availH - pGap * (rowsToShow - 1)) / rowsToShow
     val tileW = min(maxTileWByWidth, maxTileHByHeight / 1.5f)
     val tileH = tileW * 1.5f
@@ -377,7 +335,7 @@ class ReportExporterModule(private val reactContext: ReactApplicationContext) :
       val col = i % 3
       val rowCols = if (row == 0) cols else countToDraw - 3
       val rowGridW = tileW * rowCols + pGap * (rowCols - 1)
-      val rowStartX = wallRect.left + gridPadX + (gridW - rowGridW) / 2f
+      val rowStartX = padX + (contentW - rowGridW) / 2f
       val left = rowStartX + col * (tileW + pGap)
       val top = startY + row * (tileH + pGap)
       val rect = RectF(left, top, left + tileW, top + tileH)
@@ -386,29 +344,42 @@ class ReportExporterModule(private val reactContext: ReactApplicationContext) :
       val remoteUri = item?.optString("display_uri", "") ?: ""
       val title = item?.optString("title", "") ?: ""
 
-      val drawn = drawRoundedPoster(canvas, localUri, rect, 16f) ||
-        drawRoundedPoster(canvas, remoteUri, rect, 16f)
+      val drawn = drawSquarePoster(canvas, localUri, rect) ||
+        drawSquarePoster(canvas, remoteUri, rect)
       if (!drawn) {
-        fillPaint.color = cTrack
-        canvas.drawRoundRect(rect, 16f, 16f, fillPaint)
-        sansMed.color = cSub
-        sansMed.textSize = 21f
-        canvas.drawText(truncateText(title, 8), left + 16f, top + tileH / 2f, sansMed)
+        fillPaint.color = cPanel
+        canvas.drawRect(rect, fillPaint)
+        canvas.drawRect(rect, linePaint)
+        sansBold.color = cSub
+        sansBold.textSize = 21f
+        canvas.drawText(truncateText(title, 8), left + 16f, top + tileH / 2f, sansBold)
       }
-      canvas.drawRoundRect(rect, 16f, 16f, posterBorderPaint)
     }
 
-    // 6. Quiet Cinema Footer
-    val footerY = h - 38f
+    // 6. Concrete Footer Stamp
+    canvas.drawLine(padX, footerLineY, padX + contentW, footerLineY, linePaint)
+    val footerY = h - 42f
+    fillPaint.color = cRed
+    canvas.drawRect(padX, footerY - 14f, padX + 12f, footerY - 2f, fillPaint)
+    monoBold.color = cSub
+    monoBold.textSize = 20f
+    monoBold.letterSpacing = 0.12f
+    canvas.drawText("JUST SEEN // FILM ARCHIVE", padX + 24f, footerY, monoBold)
+    monoBold.letterSpacing = 0f
+
     monoReg.color = cTert
-    monoReg.textSize = 19f
-    monoReg.letterSpacing = 0.14f
-    val footText = "JUST SEEN  ·  PERSONAL FILM ARCHIVE"
-    val footW = monoReg.measureText(footText)
-    canvas.drawText(footText, (w - footW) / 2f, footerY, monoReg)
-    monoReg.letterSpacing = 0f
+    monoReg.textSize = 20f
+    drawRightText("35MM", padX + contentW, footerY, monoReg)
 
     return bmp
+  }
+
+  private fun loadAssetBitmap(assetName: String): Bitmap? {
+    return try {
+      reactContext.assets.open(assetName).use { BitmapFactory.decodeStream(it) }
+    } catch (_: Exception) {
+      null
+    }
   }
 
   private fun loadPosterBitmap(rawUri: String): Bitmap? {
@@ -425,7 +396,7 @@ class ReportExporterModule(private val reactContext: ReactApplicationContext) :
         } finally {
           conn.disconnect()
         }
-      } catch (e: Exception) {
+      } catch (_: Exception) {
         null
       }
     }
@@ -435,12 +406,11 @@ class ReportExporterModule(private val reactContext: ReactApplicationContext) :
     return BitmapFactory.decodeFile(file.absolutePath)
   }
 
-  private fun drawRoundedPoster(canvas: Canvas, rawUri: String, dest: RectF, radius: Float): Boolean {
+  private fun drawSquarePoster(canvas: Canvas, rawUri: String, dest: RectF): Boolean {
     val srcBmp = loadPosterBitmap(rawUri) ?: return false
 
     val saveCount = canvas.save()
-    val clipPath = Path().apply { addRoundRect(dest, radius, radius, Path.Direction.CW) }
-    canvas.clipPath(clipPath)
+    canvas.clipRect(dest)
 
     val srcW = srcBmp.width.toFloat()
     val srcH = srcBmp.height.toFloat()

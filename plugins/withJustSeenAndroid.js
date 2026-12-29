@@ -64,6 +64,13 @@ function withJustSeenAndroid(config) {
         fs.writeFileSync(path.join(dstDir, fileName), patched, 'utf8')
       }
 
+      const wmSrc = path.join(projectRoot, 'assets', 'wordmark-d1.png')
+      if (fs.existsSync(wmSrc)) {
+        const androidAssetsDir = path.join(platformRoot, 'app', 'src', 'main', 'assets')
+        fs.mkdirSync(androidAssetsDir, { recursive: true })
+        fs.copyFileSync(wmSrc, path.join(androidAssetsDir, 'wordmark-d1.png'))
+      }
+
       const proguardPath = path.join(platformRoot, 'app', 'proguard-rules.pro')
       if (fs.existsSync(proguardPath)) {
         const cur = fs.readFileSync(proguardPath, 'utf8')

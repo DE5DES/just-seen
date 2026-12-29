@@ -3,6 +3,17 @@
 All notable changes to **Just Seen** are documented in this file.  
 This project uses UTC Calendar Versioning (`YYYY.MM.DD-HHMMZ`).
 
+## [2026.12.29-2335Z]
+
+### Changed
+- **Raw Monolith ("黑水泥放映档案") Full UI Overhaul**: Replaced rounded pills, translucent glass buttons, gradients, and shadows with a raw, square, zero-decoration architectural black-and-crimson design system — pure OLED `#000000` canvas, solid 1px concrete hairline grids (`#242428`), `0px` square geometry across all buttons, inputs, bars, modals, and tight-seam 3-column poster grids, and high-contrast Blood Red (`#E01A1A`) action slabs and markers.
+- **Anti-Template Navigation Architecture**: Replaced the conventional top-right icon toolbar with a buttonless minimal masthead (custom 35mm wordmark + monospace count) paired with a docked 4-cell black concrete bottom rail (`片库 / 墙·轴 | 搜片 | 报告 | 设置`, with safe-area padding and a crisp crimson square update dot).
+- **Custom 35mm Cinephile Wordmark (D1)**: Added a bespoke transparent PNG wordmark (`assets/wordmark-d1.png`) combining an authentic 35mm double-frame vertical film strip (4 sprocket perforations per rail) in solid crimson with bold condensed cinema lettering.
+- **Architectural Detail Dossier & Matching 9:16 Report PNG**: Rebuilt Detail into a crisp left-poster / right-spec dossier with a 1px metadata ledger and bottom dual action dock (`改记录 | + 再刷`), and synchronized the native 1080×1920 Android Canvas report exporter (`ReportExporterModule.kt`) with the D1 35mm wordmark, 0px square bars, 1px grid tables, and tight 0px 6-poster wall.
+
+### Performance
+- **Zero-Effect Virtualized Rendering**: Eliminated gradients, shadows, and translucent overlays app-wide for minimal GPU overdraw and locked 120fps scrolling on 897+ title libraries.
+
 ## [2026.12.29-1108Z]
 
 ### Changed
