@@ -3,6 +3,13 @@
 All notable changes to **Just Seen** are documented in this file.  
 This project uses UTC Calendar Versioning (`YYYY.MM.DD-HHMMZ`).
 
+## [2026.12.29-1004Z]
+
+### Changed
+- **Cinema Archive ("暗房编目") Full UI Redesign**: Replaced generic dark bordered cards and multi-color accents with a bespoke pure-black archival aesthetic — hairlines instead of boxes, restrained palette (pure black, warm archival paper white, neutral grays, and icon-matched crimson), frameless hairline SVG navigation icons, typographic red-underlined tabs, borderless tight-gutter 3-column poster wall, monograph-style Detail screen with centered hero poster, editorial Almanac Report screen with razor-thin 2.5px bars, and tabular monospace typography for dates, years, counts, and scores.
+- **Cinephile Brand Wordmark**: Replaced the plain system-font `Just Seen` header title with a sharp vector italic serif wordmark (*Instrument Serif Italic*, SIL OFL 1.1) paired with the crimson dot and tabular count.
+- **9:16 Exported Report PNG Redesign**: Synchronized the native Android Canvas 1080×1920 report exporter (`ReportExporterModule.kt`) to the same Cinema Archive hairline monograph layout.
+
 ## [2026.12.28-2000Z]
 
 ### Added
