@@ -756,3 +756,85 @@ test "settings collapses API key and proxy editors by default and auto-closes af
     assert t.app.state.proxy_host == "tmdb.example.com"
     assert t.app.state.settings_proxy_open == false
 }
+
+test "scrubber adapts dynamically to scrollability and auto-hides at rest" {
+    let init = State { movies_loaded: true, config_loaded: true }
+    let t = native.Test.open<State, Msg>(init, draw, on)
+    t.tap("root/home_layer/home_top/bar/bar_right/btn_set")
+
+    let scroll_path = "root/sub_layer/set_body/set_scroll"
+    let content_path = "root/sub_layer/set_body/set_scroll/~content"
+    let scrub_path = "root/sub_layer/set_body/scrubber"
+
+    // 1. Non-scrollable screen (content 460 < viewport 700): no scrubber even if dragged
+    t.layout(scroll_path, 390.0, 700.0)
+    t.layout(content_path, 390.0, 460.0)
+    assert !t.has(scrub_path)
+    t.scroll_begin_drag(scroll_path)
+    assert !t.has(scrub_path)
+
+    // 2. Content grows past viewport (460 -> 920): enabled automatically, still hidden at rest
+    t.tap("root/sub_layer/set_body/set_scroll/row_key_wrap/row_key")
+    t.tap("root/sub_layer/set_body/set_scroll/row_proxy_wrap/row_proxy")
+    t.layout(content_path, 390.0, 920.0)
+    assert !t.has(scrub_path)
+
+    // 3. Scrolling reveals scrubber immediately; fades out automatically after idle
+    t.scroll_begin_drag(scroll_path)
+    t.settle()
+    assert t.has(scrub_path)
+    t.wait(1200.0)
+    t.settle()
+    assert !t.has(scrub_path)
+
+    // 4. Shrinking content back below viewport hides active scrubber immediately
+    t.scroll_begin_drag(scroll_path)
+    t.settle()
+    assert t.has(scrub_path)
+    t.layout(content_path, 390.0, 460.0)
+    assert !t.has(scrub_path)
+}
+
+test "home virtual list scrubber hides at rest, shows on scroll, and disables when filtered short" {
+    let movies: Vec<MovieEntry> = []
+    for i in 0..36 {
+        let is_tv = i == 0
+        movies.push(MovieEntry {
+            tmdb_id: i.to_i64() + 1
+            media_type: if is_tv { "tv" } else { "movie" }
+            title: "作品 $i"
+            watched_date: "2026-06-01"
+            updated_at: i.to_i64()
+        })
+    }
+    let t = native.Test.open<State, Msg>(State { movies_loaded: true, config_loaded: true, movies }, draw, on)
+    let grid_path = "root/home_layer/list_area/home_grid"
+    let scrub_path = "root/home_layer/list_area/scrubber"
+
+    // Measure realistic viewport height (content of 12 rows is ~2100dp >> 650dp)
+    t.layout(grid_path, 390.0, 650.0)
+    // Hidden at rest
+    assert !t.has(scrub_path)
+
+    // Scroll reveals scrubber
+    t.scroll_to(grid_path, 220.0)
+    t.settle()
+    assert t.has(scrub_path)
+
+    // Idle hides scrubber smoothly
+    t.wait(1200.0)
+    t.settle()
+    assert !t.has(scrub_path)
+
+    // Filter down to TV (only 1 item -> non-scrollable): never shows scrubber even on drag
+    t.tap("root/home_layer/home_top/seg_wrap/media_seg/m_tv")
+    t.scroll_begin_drag(grid_path)
+    assert !t.has(scrub_path)
+
+    // Switch back to All (36 items -> scrollable again): hidden at rest, shows on scroll
+    t.tap("root/home_layer/home_top/seg_wrap/media_seg/m_all")
+    assert !t.has(scrub_path)
+    t.scroll_to(grid_path, 220.0)
+    t.settle()
+    assert t.has(scrub_path)
+}

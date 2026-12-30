@@ -1953,39 +1953,34 @@ priv fn draw_update_modal(s: State, mut v: native.View<Msg>) {
     }
 }
 
-// Resolve real native scroll metrics (contentOffset.y, contentSize.height, layout.height) when available
+// Resolve real native scroll metrics (contentOffset.y, contentSize.height, layout.height, auto_hide_shown).
+// Relies strictly on measured viewport & content heights so non-scrollable screens never mount a scrubber.
 priv fn resolve_scroll_metrics(
     v: native.View<Msg>,
     path: str,
-    est_view_h: f32,
-    est_max_y: f32,
     active: bool,
     drag_ratio: f32,
-) -> (f32, f32, f32) {
-    let (sy, slong, sheight) = v.scroll_metrics(path)
-    let eff_view_h = if sheight > 120.0 { sheight } else { est_view_h }
+) -> (f32, f32, f32, bool) {
+    let (sy, slong, sheight, shown) = v.scroll_info(path)
     let has_measured = slong > 0.0 && sheight > 0.0
-    let eff_max_y = if has_measured {
-        if slong > sheight { slong - sheight } else { 0.0 }
-    } else {
-        est_max_y
-    }
+    let eff_max_y = if has_measured && slong > sheight { slong - sheight } else { 0.0 }
     let eff_ratio = if active {
         clamp_f32(drag_ratio, 0.0, 1.0)
-    } else if has_measured && eff_max_y > 1.0 {
+    } else if eff_max_y > 1.0 {
         clamp_f32(sy / eff_max_y, 0.0, 1.0)
-    } else if has_measured {
-        0.0
     } else {
-        clamp_f32(drag_ratio, 0.0, 1.0)
+        0.0
     }
-    (eff_view_h, eff_max_y, eff_ratio)
+    (sheight, eff_max_y, eff_ratio, shown)
 }
 
-// Reusable micro-rounded draggable right-edge fast scrubber used uniformly across all scrollable screens
+// Reusable micro-rounded draggable right-edge fast scrubber:
+// - Automatically enabled only when the screen is actually scrollable (max_scroll_y > 24dp).
+// - Hidden at rest; smoothly fades in while scrolling/dragging and fades out after idle.
 priv fn draw_scrubber(
     mut v: native.View<Msg>,
     active: bool,
+    shown: bool,
     ratio: f32,
     list_view_h: f32,
     bottom: f32,
@@ -1993,8 +1988,18 @@ priv fn draw_scrubber(
     tip_label: str,
     is_home: bool,
     scroll_path: str,
+    scrub_key: str,
 ) {
-    if max_scroll_y <= 24.0 { return }
+    if max_scroll_y <= 24.0 || list_view_h <= 120.0 { return }
+    let want_vis: f32 = if active || shown { 1.0 } else { 0.0 }
+    let vis_motion = if active || shown {
+        native.Motion { stiffness: 460.0, damping: 34.0 }
+    } else {
+        native.Motion { stiffness: 180.0, damping: 28.0 }
+    }
+    let vis = v.spring("scrub_vis_$scrub_key", want_vis, vis_motion)
+    if !active && !shown && vis < 0.02 { return }
+
     let track_h = if list_view_h - bottom - 20.0 > 120.0 { list_view_h - bottom - 20.0 } else { 120.0 }
     let thumb_h: f32 = 42.0
     let clamped_r = clamp_f32(ratio, 0.0, 1.0)
@@ -2012,6 +2017,7 @@ priv fn draw_scrubber(
             radius: R_CTRL
             border_width: 1.0
             border_color: LINE_STRONG
+            opacity: vis
         }) { v =>
             v.text("st", tip_label, native.Style { font_size: 12.5, weight: .Bold, color: INK_PRIMARY, tabular: true })
         }
@@ -2022,8 +2028,9 @@ priv fn draw_scrubber(
         right: 0.0
         top: 10.0
         height: track_h
-        width: 20.0
+        width: 22.0
         align: .End
+        opacity: vis
     }) { v =>
         if is_home {
             v.on_drag { d => .ScrubHome(d, track_h, max_scroll_y, clamped_r) }
@@ -2282,17 +2289,6 @@ priv fn draw_home(s: State, mut v: native.View<Msg>) {
         let grid_row_h = poster_h + gap
         // Frameless Film Ledger Timeline: bold typography, inset hairline divider, 4px poster
         let tl_row_h: f32 = 108.0 + (fs - 1.0) * 52.0
-        let total_rows = if s.view_mode == "grid" { grid_rows } else { n }
-        let content_h = if s.view_mode == "grid" {
-            grid_rows.to_f32() * grid_row_h + list_bottom_pad + 8.0
-        } else {
-            n.to_f32() * tl_row_h + list_bottom_pad
-        }
-        let extra_top: f32 = (if s.filter_media != "全部" && genres.len() > 0 { 44.0 } else { 0.0 })
-            + (if s.notice.len() > 0 { 52.0 } else { 0.0 })
-            + (fs - 1.0) * 20.0
-        let list_view_h = if screen_h - top - 88.0 - extra_top > 180.0 { screen_h - top - 88.0 - extra_top } else { 180.0 }
-        let max_scroll_y = if content_h > list_view_h { content_h - list_view_h } else { 0.0 }
 
         v.col("list_area", native.Style { flex: 1.0, background: BG_PURE }) { v =>
             if s.view_mode == "grid" {
@@ -2402,9 +2398,9 @@ priv fn draw_home(s: State, mut v: native.View<Msg>) {
                 }
             }
 
-            // Draggable right-edge micro-rounded fast scrubber (synced with live scroll position)
-            let (home_vh, home_max_y, home_ratio) = resolve_scroll_metrics(v, home_list_path(s.view_mode), list_view_h, max_scroll_y, s.scrub_active, s.scrub_ratio)
-            if total_rows > 8 && home_max_y > 24.0 {
+            // Draggable right-edge micro-rounded fast scrubber (auto-enabled when scrollable, auto-hidden at rest)
+            let (home_vh, home_max_y, home_ratio, home_shown) = resolve_scroll_metrics(v, home_list_path(s.view_mode), s.scrub_active, s.scrub_ratio)
+            if home_max_y > 24.0 && n > 0 {
                 let est_idx_f = clamp_f32(home_ratio, 0.0, 1.0) * (n - 1).to_f32()
                 let est_idx = est_idx_f.to_u64()
                 let safe_idx = if est_idx < n { est_idx } else { n - 1 }
@@ -2414,7 +2410,7 @@ priv fn draw_home(s: State, mut v: native.View<Msg>) {
                 } else {
                     cur_m.watched_date[0..7].clone()
                 }
-                draw_scrubber(mut v, s.scrub_active, home_ratio, home_vh, list_bottom_pad, home_max_y, scrub_label, true, "")
+                draw_scrubber(mut v, s.scrub_active, home_shown, home_ratio, home_vh, list_bottom_pad, home_max_y, scrub_label, true, "", "home_${s.view_mode}")
             }
         }
     }
@@ -2472,19 +2468,6 @@ priv fn draw_search(s: State, mut v: native.View<Msg>) {
             }
         }
     }
-
-    let screen_h = if v.env.height > 400.0 { v.env.height } else { 840.0 }
-    let search_view_h = if screen_h - top - 116.0 > 200.0 { screen_h - top - 116.0 } else { 200.0 }
-    let loc_est: f32 = if !s.rematch_active && q_trimmed.len() > 0 && local_hits.len() > 0 {
-        let lc = if local_hits.len() > 15 { 15 } else { local_hits.len() }
-        38.0 + lc.to_f32() * 102.0
-    } else { 0.0 }
-    let tmdb_est: f32 = if s.search_results.len() > 0 {
-        let tc = if s.search_results.len() > 15 { 15 } else { s.search_results.len() }
-        42.0 + tc.to_f32() * 136.0
-    } else { 0.0 }
-    let search_content_h = loc_est + tmdb_est + bottom + 40.0
-    let search_max_y = if search_content_h > search_view_h { search_content_h - search_view_h } else { 0.0 }
 
     v.col("search_body", native.Style { flex: 1.0, background: BG_PURE }) { v =>
     v.scroll_with("search_scroll", native.Style { flex: 1.0, padding_bottom: bottom }, native.ScrollOptions { bars: false }) { v =>
@@ -2691,9 +2674,9 @@ priv fn draw_search(s: State, mut v: native.View<Msg>) {
             }
         }
     }
-    let (s_vh, s_max_y, s_ratio) = resolve_scroll_metrics(v, "root/sub_layer/search_body/search_scroll", search_view_h, search_max_y, s.sub_scrub_active, s.sub_scrub_ratio)
+    let (s_vh, s_max_y, s_ratio, s_shown) = resolve_scroll_metrics(v, "root/sub_layer/search_body/search_scroll", s.sub_scrub_active, s.sub_scrub_ratio)
     if s_max_y > 24.0 {
-        draw_scrubber(mut v, s.sub_scrub_active, s_ratio, s_vh, bottom, s_max_y, scrub_pct_label(s_ratio), false, "root/sub_layer/search_body/search_scroll")
+        draw_scrubber(mut v, s.sub_scrub_active, s_shown, s_ratio, s_vh, bottom, s_max_y, scrub_pct_label(s_ratio), false, "root/sub_layer/search_body/search_scroll", "search")
     }
     }
 }
@@ -2721,10 +2704,6 @@ priv fn draw_editor(s: State, mut v: native.View<Msg>) {
         }
         draw_inset_rule(mut v, "e_rule")
     }
-
-    let ed_view_h = if screen_h - top - 56.0 > 200.0 { screen_h - top - 56.0 } else { 200.0 }
-    let ed_content_h = (150.0 + (if m.media_type == "tv" { 180.0 } else { 0.0 }) + 195.0 + (if s.draft.is_editing { 130.0 } else { 70.0 })) * fs + bottom
-    let ed_max_y = if ed_content_h > ed_view_h { ed_content_h - ed_view_h } else { 0.0 }
 
     v.col("ed_body", native.Style { flex: 1.0, background: BG_PURE }) { v =>
     v.scroll_with("ed_scroll", native.Style { flex: 1.0, padding_x: 20.0, padding_top: 18.0, padding_bottom: bottom, gap: 22.0 }, native.ScrollOptions { bars: false }) { v =>
@@ -2809,9 +2788,9 @@ priv fn draw_editor(s: State, mut v: native.View<Msg>) {
             }
         }
     }
-    let (e_vh, e_max_y, e_ratio) = resolve_scroll_metrics(v, "root/sub_layer/ed_body/ed_scroll", ed_view_h, ed_max_y, s.sub_scrub_active, s.sub_scrub_ratio)
+    let (e_vh, e_max_y, e_ratio, e_shown) = resolve_scroll_metrics(v, "root/sub_layer/ed_body/ed_scroll", s.sub_scrub_active, s.sub_scrub_ratio)
     if e_max_y > 24.0 {
-        draw_scrubber(mut v, s.sub_scrub_active, e_ratio, e_vh, bottom, e_max_y, scrub_pct_label(e_ratio), false, "root/sub_layer/ed_body/ed_scroll")
+        draw_scrubber(mut v, s.sub_scrub_active, e_shown, e_ratio, e_vh, bottom, e_max_y, scrub_pct_label(e_ratio), false, "root/sub_layer/ed_body/ed_scroll", "editor")
     }
     }
 }
@@ -2845,11 +2824,6 @@ priv fn draw_detail(s: State, mt: str, tmdb_id: i64, mut v: native.View<Msg>) {
             let score_str = format_rating_1dp(m.tmdb_rating)
             let total_log_cnt: u64 = if m.logs.len() > 0 { m.logs.len() } else { 1 }
             let count_note = if m.media_type == "tv" { "已记 $total_log_cnt 条" } else { "已看 $total_log_cnt 次" }
-
-            let det_view_h = if screen_h - top - 52.0 > 200.0 { screen_h - top - 52.0 } else { 200.0 }
-            let ov_h: f32 = if m.overview.len() > 0 { 64.0 + (m.overview.len().to_f32() / 38.0) * 24.5 * fs } else { 0.0 }
-            let det_content_h = 195.0 + 70.0 + ov_h + 76.0 + total_log_cnt.to_f32() * 52.0 * fs + 72.0 + scroll_pad_bottom
-            let det_max_y = if det_content_h > det_view_h { det_content_h - det_view_h } else { 0.0 }
 
             // Clean Frameless Header Bar (Back left, quiet Edit right, NO divider lines)
             v.col("det_top", native.Style { padding_top: top, background: BG_PURE }) { v =>
@@ -3043,9 +3017,9 @@ priv fn draw_detail(s: State, mt: str, tmdb_id: i64, mut v: native.View<Msg>) {
                     }
                 }
             }
-            let (d_vh, d_max_y, d_ratio) = resolve_scroll_metrics(v, "root/sub_layer/det_body/det_scroll", det_view_h, det_max_y, s.sub_scrub_active, s.sub_scrub_ratio)
+            let (d_vh, d_max_y, d_ratio, d_shown) = resolve_scroll_metrics(v, "root/sub_layer/det_body/det_scroll", s.sub_scrub_active, s.sub_scrub_ratio)
             if d_max_y > 24.0 {
-                draw_scrubber(mut v, s.sub_scrub_active, d_ratio, d_vh, scroll_pad_bottom, d_max_y, scrub_pct_label(d_ratio), false, "root/sub_layer/det_body/det_scroll")
+                draw_scrubber(mut v, s.sub_scrub_active, d_shown, d_ratio, d_vh, scroll_pad_bottom, d_max_y, scrub_pct_label(d_ratio), false, "root/sub_layer/det_body/det_scroll", "detail")
             }
             }
         }
@@ -3141,18 +3115,6 @@ priv fn draw_report(s: State, mut v: native.View<Msg>) {
 
     let tile_w = (screen_w - 40.0 - 12.0) / 3.0
     let tile_h = tile_w * 1.5
-    let rep_view_h = if screen_h - top - 150.0 > 200.0 { screen_h - top - 150.0 } else { 200.0 }
-    let g_rows: u64 = if rep.top_genres.len() > 6 { 6 } else { rep.top_genres.len() }
-    let d_rows: u64 = if rep.top_directors.len() > 5 { 5 } else { rep.top_directors.len() }
-    let e_rows: u64 = if rep.top_decades.len() > 5 { 5 } else { rep.top_decades.len() }
-    let sub_rows: u64 = if d_rows > e_rows { d_rows } else { e_rows }
-    let p_rows: u64 = if rep.posters.len() > 0 { (rep.posters.len() + 2) / 3 } else { 0 }
-    let rep_content_h = 10.0 + 62.0 * fs + 114.0 * fs
-        + (if g_rows > 0 { 29.0 + g_rows.to_f32() * 44.0 * fs } else { 0.0 })
-        + 48.0 + (if sub_rows > 0 { sub_rows.to_f32() } else { 1.0 }) * 34.0 * fs
-        + (if p_rows > 0 { 52.0 + p_rows.to_f32() * (tile_h + 6.0) } else { 0.0 })
-        + 120.0 + bottom
-    let rep_max_y = if rep_content_h > rep_view_h { rep_content_h - rep_view_h } else { 0.0 }
 
     v.col("rep_body", native.Style { flex: 1.0, background: BG_PURE }) { v =>
     v.scroll_with("rep_scroll", native.Style { flex: 1.0, padding_x: 20.0, padding_top: 10.0, padding_bottom: bottom, gap: 24.0 }, native.ScrollOptions { bars: false }) { v =>
@@ -3294,9 +3256,9 @@ priv fn draw_report(s: State, mut v: native.View<Msg>) {
             }
         }
     }
-    let (r_vh, r_max_y, r_ratio) = resolve_scroll_metrics(v, "root/sub_layer/rep_body/rep_scroll", rep_view_h, rep_max_y, s.sub_scrub_active, s.sub_scrub_ratio)
+    let (r_vh, r_max_y, r_ratio, r_shown) = resolve_scroll_metrics(v, "root/sub_layer/rep_body/rep_scroll", s.sub_scrub_active, s.sub_scrub_ratio)
     if r_max_y > 24.0 {
-        draw_scrubber(mut v, s.sub_scrub_active, r_ratio, r_vh, bottom, r_max_y, scrub_pct_label(r_ratio), false, "root/sub_layer/rep_body/rep_scroll")
+        draw_scrubber(mut v, s.sub_scrub_active, r_shown, r_ratio, r_vh, bottom, r_max_y, scrub_pct_label(r_ratio), false, "root/sub_layer/rep_body/rep_scroll", "report")
     }
     }
 }
@@ -3431,7 +3393,6 @@ priv fn draw_report_picker(s: State, mut v: native.View<Msg>) {
         return
     }
 
-    let screen_h = if v.env.height > 400.0 { v.env.height } else { 840.0 }
     let pad_x: f32 = 14.0
     let gap: f32 = 6.0
     let poster_w = (screen_w - pad_x * 2.0 - gap * 2.0) / 3.0
@@ -3439,10 +3400,6 @@ priv fn draw_report_picker(s: State, mut v: native.View<Msg>) {
     let n = candidates.len()
     let rows = (n + 2) / 3
     let row_h = poster_h + gap
-    let pick_content_h = rows.to_f32() * row_h + bottom
-    let pick_extra_top: f32 = (if picks.len() > 0 { 72.0 } else { 32.0 }) + (if s.notice.len() > 0 { 52.0 } else { 0.0 })
-    let pick_view_h = if screen_h - top - 116.0 - pick_extra_top > 200.0 { screen_h - top - 116.0 - pick_extra_top } else { 200.0 }
-    let pick_max_y = if pick_content_h > pick_view_h { pick_content_h - pick_view_h } else { 0.0 }
 
     v.col("picker_area", native.Style { flex: 1.0, background: BG_PURE }) { v =>
     v.list_with("picker_grid", rows, row_h, native.Style { flex: 1.0, padding_x: pad_x, padding_top: 6.0, padding_bottom: bottom }, native.ScrollOptions { bars: false }) { v, r =>
@@ -3490,8 +3447,8 @@ priv fn draw_report_picker(s: State, mut v: native.View<Msg>) {
             }
         }
     }
-    let (p_vh, p_max_y, p_ratio) = resolve_scroll_metrics(v, "root/sub_layer/picker_area/picker_grid", pick_view_h, pick_max_y, s.sub_scrub_active, s.sub_scrub_ratio)
-    if p_max_y > 24.0 {
+    let (p_vh, p_max_y, p_ratio, p_shown) = resolve_scroll_metrics(v, "root/sub_layer/picker_area/picker_grid", s.sub_scrub_active, s.sub_scrub_ratio)
+    if p_max_y > 24.0 && n > 0 {
         let est_idx_f = clamp_f32(p_ratio, 0.0, 1.0) * (n - 1).to_f32()
         let est_idx = est_idx_f.to_u64()
         let safe_idx = if est_idx < n { est_idx } else { n - 1 }
@@ -3501,7 +3458,7 @@ priv fn draw_report_picker(s: State, mut v: native.View<Msg>) {
         } else {
             cur_m.watched_date[0..7].clone()
         }
-        draw_scrubber(mut v, s.sub_scrub_active, p_ratio, p_vh, bottom, p_max_y, scrub_label, false, "root/sub_layer/picker_area/picker_grid")
+        draw_scrubber(mut v, s.sub_scrub_active, p_shown, p_ratio, p_vh, bottom, p_max_y, scrub_label, false, "root/sub_layer/picker_area/picker_grid", "picker")
     }
     }
 }
@@ -3522,11 +3479,6 @@ priv fn draw_settings(s: State, mut v: native.View<Msg>) {
         }
         draw_inset_rule(mut v, "set_rule")
     }
-
-    let set_view_h = if screen_h - top - 56.0 > 200.0 { screen_h - top - 56.0 } else { 200.0 }
-    let extra_open: f32 = (if s.settings_key_open { 120.0 } else { 0.0 }) + (if s.settings_proxy_open { 120.0 } else { 0.0 })
-    let set_content_h = (420.0 + extra_open) * fs + bottom
-    let set_max_y = if set_content_h > set_view_h { set_content_h - set_view_h } else { 0.0 }
 
     v.col("set_body", native.Style { flex: 1.0, background: BG_PURE }) { v =>
     v.scroll_with("set_scroll", native.Style { flex: 1.0, padding_x: 20.0, padding_top: 8.0, padding_bottom: bottom }, native.ScrollOptions { bars: false }) { v =>
@@ -3656,9 +3608,9 @@ priv fn draw_settings(s: State, mut v: native.View<Msg>) {
             v.text("ab_tmdb_en", "This product uses the TMDB API but is not endorsed or certified by TMDB.", native.Style { font_size: 11.5, line_height: 17.5, weight: .Medium, color: INK_MUTED })
         }
     }
-    let (set_vh, set_max_real, set_ratio) = resolve_scroll_metrics(v, "root/sub_layer/set_body/set_scroll", set_view_h, set_max_y, s.sub_scrub_active, s.sub_scrub_ratio)
+    let (set_vh, set_max_real, set_ratio, set_shown) = resolve_scroll_metrics(v, "root/sub_layer/set_body/set_scroll", s.sub_scrub_active, s.sub_scrub_ratio)
     if set_max_real > 24.0 {
-        draw_scrubber(mut v, s.sub_scrub_active, set_ratio, set_vh, bottom, set_max_real, scrub_pct_label(set_ratio), false, "root/sub_layer/set_body/set_scroll")
+        draw_scrubber(mut v, s.sub_scrub_active, set_shown, set_ratio, set_vh, bottom, set_max_real, scrub_pct_label(set_ratio), false, "root/sub_layer/set_body/set_scroll", "settings")
     }
     }
 }

@@ -3,6 +3,15 @@
 All notable changes to **Just Seen** are documented in this file.  
 This project uses UTC Calendar Versioning (`YYYY.MM.DD-HHMMZ`).
 
+## [2026.12.30-1448Z]
+
+### Changed
+- **Adaptive On-Demand Fast Scrubber Across All Screens**: Upgraded `scripts/patch-blood-native.mjs` to measure real native viewport and content heights dynamically (`K_ON_LAYOUT` on `View.scroll_with` / `~content` and `View.list_with`) and removed hardcoded height estimates and the Home `total_rows > 8` cutoff. Non-scrollable screens (e.g., collapsed Settings, empty Search, short Detail/filtered Home) never mount or trigger a scrubber; screens that dynamically grow past the viewport automatically enable it (and retract it immediately if content shrinks back).
+- **Auto-Hide at Rest with Smooth Fade**: The fast scrubber now stays completely hidden (unmounted with zero edge touch interception) while idle, fades in smoothly on scroll or drag, stays active while dragging the thumb, and fades out automatically after ~1.1 s of inactivity.
+
+### Fixed
+- **List Shrink Scroll Offset Clamping**: Clamped cached scroll offset `y` inside `View.window` and `Runtime.resized` when list or scroll content shrinks so stale offsets never linger after filtering or collapsing sections.
+
 ## [2026.12.30-0107Z]
 
 ### Changed

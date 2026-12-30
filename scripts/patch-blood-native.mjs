@@ -74,7 +74,7 @@ pub fn Cmds.scroll_to_instant<Msg>(mut c: Cmds<Msg>, path: str, y: f32) {
   {
     file: 'runtime.blood',
     name: 'Runtime.scrolled dirty sync for regular scroll views',
-    marker: 'r.view.scrolls[i].count == 0',
+    marker: ['r.view.scrolls[i].count == 0', 'priv fn Runtime.wake_scroll_bar<'],
     oldText: `            if r.view.scrolls[i].moved() { r.dirty = true }
             return`,
     newText: `            if r.view.scrolls[i].moved() || r.view.scrolls[i].count == 0 { r.dirty = true }
@@ -143,6 +143,288 @@ priv fn View.input_differs<Msg>(v: View<Msg>, id: Id, value: str) -> bool {
             r.command(id, C_SET_TEXT_AND_SELECTION, "[$count,$q,$sel,$sel]")
         }`,
   },
+  {
+    file: 'view.blood',
+    name: 'Scroll auto-hide visibility state fields',
+    marker: 'last_scroll_ms: i64 = 0',
+    oldText: `    jump: Jump = Jump {}
+    heights: Heights = Heights {}
+}`,
+    newText: `    jump: Jump = Jump {}
+    heights: Heights = Heights {}
+    shown: bool = false
+    hide_timer: u32 = 0
+    last_scroll_ms: i64 = 0
+}`,
+  },
+  {
+    file: 'view.blood',
+    name: 'View.scroll_info helper with live content height and auto-hide state',
+    marker: 'pub fn View.scroll_info<Msg>',
+    oldText: `pub fn View.scroll_metrics<Msg>(v: View<Msg>, path: str) -> (f32, f32, f32) {
+    let i = v.scroll_at(Id.of(path))
+    if i >= v.scrolls.len() { return (0.0, 0.0, 0.0) }
+    (v.scrolls[i].y, v.scrolls[i].long, v.scrolls[i].height)
+}`,
+    newText: `pub fn View.scroll_metrics<Msg>(v: View<Msg>, path: str) -> (f32, f32, f32) {
+    let i = v.scroll_at(Id.of(path))
+    if i >= v.scrolls.len() { return (0.0, 0.0, 0.0) }
+    let eff_long = if v.scrolls[i].count > 0 && v.scrolls[i].whole > 0.0 { v.scrolls[i].whole } else { v.scrolls[i].long }
+    (v.scrolls[i].y, eff_long, v.scrolls[i].height)
+}
+
+pub fn View.scroll_info<Msg>(v: View<Msg>, path: str) -> (f32, f32, f32, bool) {
+    let i = v.scroll_at(Id.of(path))
+    if i >= v.scrolls.len() { return (0.0, 0.0, 0.0, false) }
+    let eff_long = if v.scrolls[i].count > 0 && v.scrolls[i].whole > 0.0 { v.scrolls[i].whole } else { v.scrolls[i].long }
+    (v.scrolls[i].y, eff_long, v.scrolls[i].height, v.scrolls[i].shown)
+}`,
+  },
+  {
+    file: 'controls.blood',
+    name: 'View.scroll_with layout measurement for viewport and content',
+    marker: 'v.set_bool(c, K_ON_LAYOUT, true)',
+    oldText: `    let _ = v.open_scroll(key, s, o, false)
+    defer v.close()
+    let _ = v.open_content(inside, false)
+    defer v.close()`,
+    newText: `    let sc = v.open_scroll(key, s, o, false)
+    v.needs |= N_LAYOUT
+    v.set_bool(sc, K_ON_LAYOUT, true)
+    defer v.close()
+    let c = v.open_content(inside, false)
+    v.set_bool(c, K_ON_LAYOUT, true)
+    defer v.close()`,
+  },
+  {
+    file: 'controls.blood',
+    name: 'View.list_with viewport layout measurement',
+    marker: 'v.set_bool(i, K_ON_LAYOUT, true)\n    v.tree.nodes[i.to_u64()].flags |= F_LIST',
+    oldText: `    let i = v.open_scroll(key, s, o, false)
+    v.tree.nodes[i.to_u64()].flags |= F_LIST`,
+    newText: `    let i = v.open_scroll(key, s, o, false)
+    v.needs |= N_LAYOUT
+    v.set_bool(i, K_ON_LAYOUT, true)
+    v.tree.nodes[i.to_u64()].flags |= F_LIST`,
+  },
+  {
+    file: 'controls.blood',
+    name: 'View.window hide scrollbar when list shrinks to non-scrollable',
+    marker: ['v.scrolls[i].long = v.scrolls[i].whole', 'v.scrolls[i].y > list_max_y'],
+    oldText: `        v.scrolls[i].whole = top + count.to_f32() * row + bottom
+        if !v.scrolls[i].jump.on { v.scrolls[i].follow() }`,
+    newText: `        v.scrolls[i].whole = top + count.to_f32() * row + bottom
+        v.scrolls[i].long = v.scrolls[i].whole
+        if v.scrolls[i].height > 0.0 {
+            let list_max_y = if v.scrolls[i].whole > v.scrolls[i].height { v.scrolls[i].whole - v.scrolls[i].height } else { 0.0 }
+            if v.scrolls[i].y > list_max_y { v.scrolls[i].y = list_max_y }
+            if list_max_y <= 24.0 { v.scrolls[i].shown = false }
+        }
+        if !v.scrolls[i].jump.on { v.scrolls[i].follow() }`,
+  },
+  {
+    file: 'controls.blood',
+    name: 'View.window clamp y when list shrinks',
+    marker: 'if v.scrolls[i].y > list_max_y',
+    oldText: `        v.scrolls[i].long = v.scrolls[i].whole
+        if v.scrolls[i].height > 0.0 && v.scrolls[i].whole <= v.scrolls[i].height + 24.0 {
+            v.scrolls[i].shown = false
+        }`,
+    newText: `        v.scrolls[i].long = v.scrolls[i].whole
+        if v.scrolls[i].height > 0.0 {
+            let list_max_y = if v.scrolls[i].whole > v.scrolls[i].height { v.scrolls[i].whole - v.scrolls[i].height } else { 0.0 }
+            if v.scrolls[i].y > list_max_y { v.scrolls[i].y = list_max_y }
+            if list_max_y <= 24.0 { v.scrolls[i].shown = false }
+        }`,
+  },
+  {
+    file: 'feed.blood',
+    name: 'Runtime.resized track both scroll viewport and content height',
+    marker: 'let pi = r.view.scroll_at(r.view.tree.nodes[p.to_u64()].id)',
+    oldText: `fn Runtime.resized<S: std.Storable, Msg: std.Clone + std.Storable>(mut r: Runtime<S, Msg>, e: Native) {
+    let at = r.view.tree.find_slot(e.slot)
+    if at == NONE || e.n[3] <= 0.0 { return }
+    let i = r.view.scroll_at(r.view.tree.nodes[at.to_u64()].id)
+    if i == r.view.scrolls.len() { return }
+    let known = r.view.scrolls[i].heights.width
+    if known != 0.0 && known != e.n[2] { r.again = true }
+    r.view.scrolls[i].heights.width = e.n[2]
+    r.view.scrolls[i].height = e.n[3]
+    if r.again || r.view.scrolls[i].moved() { r.dirty = true }
+}`,
+    newText: `fn Runtime.resized<S: std.Storable, Msg: std.Clone + std.Storable>(mut r: Runtime<S, Msg>, e: Native) {
+    let at = r.view.tree.find_slot(e.slot)
+    if at == NONE || e.n[3] <= 0.0 { return }
+    let i = r.view.scroll_at(r.view.tree.nodes[at.to_u64()].id)
+    if i < r.view.scrolls.len() {
+        let old_h = r.view.scrolls[i].height
+        let known = r.view.scrolls[i].heights.width
+        if known != 0.0 && known != e.n[2] { r.again = true }
+        r.view.scrolls[i].heights.width = e.n[2]
+        r.view.scrolls[i].width = e.n[2]
+        r.view.scrolls[i].height = e.n[3]
+        let eff_long = if r.view.scrolls[i].count > 0 && r.view.scrolls[i].whole > 0.0 { r.view.scrolls[i].whole } else { r.view.scrolls[i].long }
+        if eff_long > 0.0 {
+            let max_y = std.f32.max(eff_long - e.n[3], 0.0)
+            if r.view.scrolls[i].y > max_y { r.view.scrolls[i].y = max_y }
+            if max_y <= 24.0 { r.view.scrolls[i].shown = false }
+        }
+        if r.again || apart(old_h, e.n[3]) > 0.5 || r.view.scrolls[i].moved() { r.dirty = true }
+        return
+    }
+    let p = r.view.tree.nodes[at.to_u64()].parent
+    if p == NONE { return }
+    let pi = r.view.scroll_at(r.view.tree.nodes[p.to_u64()].id)
+    if pi == r.view.scrolls.len() || r.view.scrolls[pi].count > 0 { return }
+    let old_l = r.view.scrolls[pi].long
+    r.view.scrolls[pi].long = e.n[3]
+    if r.view.scrolls[pi].height > 0.0 {
+        let max_y = std.f32.max(e.n[3] - r.view.scrolls[pi].height, 0.0)
+        if r.view.scrolls[pi].y > max_y { r.view.scrolls[pi].y = max_y }
+        if max_y <= 24.0 { r.view.scrolls[pi].shown = false }
+    }
+    if apart(old_l, e.n[3]) > 0.5 { r.dirty = true }
+}`,
+  },
+  {
+    file: 'runtime.blood',
+    name: 'Runtime.timer auto-hide scrollbar after idle',
+    marker: 'if r.view.scrolls[i].hide_timer == token',
+    oldText: `    for i in 0..r.timers.len() {`,
+    newText: `    for i in 0..r.view.scrolls.len() {
+        if r.view.scrolls[i].hide_timer == token {
+            r.view.scrolls[i].hide_timer = 0
+            if r.grab.live {
+                r.view.scrolls[i].last_scroll_ms = r.now
+                r.view.scrolls[i].hide_timer = r.set_timer(850.0)
+                return
+            }
+            let elapsed = r.now - r.view.scrolls[i].last_scroll_ms
+            if elapsed < 1050 {
+                let rem = std.f32.max((1100 - elapsed).to_f32(), 120.0)
+                r.view.scrolls[i].hide_timer = r.set_timer(rem)
+                return
+            }
+            if r.view.scrolls[i].shown {
+                r.view.scrolls[i].shown = false
+                r.dirty = true
+            }
+            return
+        }
+    }
+    for i in 0..r.timers.len() {`,
+  },
+  {
+    file: 'runtime.blood',
+    name: 'Runtime.scrolled and dragged wake auto-hide scrollbar',
+    marker: 'priv fn Runtime.wake_scroll_bar<',
+    oldText: `priv fn Runtime.scrolled<S: std.Storable, Msg: std.Clone + std.Storable>(mut r: Runtime<S, Msg>, e: Native) {
+    let at = r.view.tree.find_slot(e.slot)
+    if at == NONE { return }
+    let id = r.view.tree.nodes[at.to_u64()].id
+    for i in 0..r.view.scrolls.len() {
+        if r.view.scrolls[i].id == id {
+            r.view.scrolls[i].x = e.n[0]
+            r.view.scrolls[i].y = e.n[1] + r.view.scrolls[i].late(e.n[4], e.n[5] - e.n[2])
+            if e.n[3] > 0.0 {
+                r.view.scrolls[i].width = e.n[2]
+                r.view.scrolls[i].height = e.n[3]
+            }
+            if e.n[4] != UNSET { r.view.scrolls[i].long = e.n[4] }
+            let over = e.n[1] < 0.0
+            if r.view.scrolls[i].page && over != r.view.scrolls[i].over { r.dirty = true }
+            r.view.scrolls[i].over = over
+            if r.view.scrolls[i].moved() || r.view.scrolls[i].count == 0 { r.dirty = true }
+            return
+        }
+    }
+}
+
+priv fn Runtime.dragged<S: std.Storable, Msg: std.Clone + std.Storable>(mut r: Runtime<S, Msg>, slot: u32) {
+    let at = r.view.tree.find_slot(slot)
+    if at == NONE { return }
+    let i = r.view.scroll_at(r.view.tree.nodes[at.to_u64()].id)
+    if i == r.view.scrolls.len() || !r.view.scrolls[i].jump.on { return }
+    r.view.scrolls[i].jump.on = false
+    r.dirty = true
+}`,
+    newText: `priv fn Runtime.wake_scroll_bar<S: std.Storable, Msg: std.Clone + std.Storable>(mut r: Runtime<S, Msg>, i: u64) {
+    let eff_long = if r.view.scrolls[i].count > 0 && r.view.scrolls[i].whole > 0.0 { r.view.scrolls[i].whole } else { r.view.scrolls[i].long }
+    let vh = r.view.scrolls[i].height
+    if eff_long <= 0.0 || vh <= 0.0 || eff_long - vh <= 24.0 {
+        if r.view.scrolls[i].shown {
+            r.view.scrolls[i].shown = false
+            r.dirty = true
+        }
+        return
+    }
+    r.view.scrolls[i].last_scroll_ms = r.now
+    if !r.view.scrolls[i].shown {
+        r.view.scrolls[i].shown = true
+        r.dirty = true
+    }
+    if r.view.scrolls[i].hide_timer == 0 {
+        r.view.scrolls[i].hide_timer = r.set_timer(1100.0)
+    }
+}
+
+priv fn Runtime.scrolled<S: std.Storable, Msg: std.Clone + std.Storable>(mut r: Runtime<S, Msg>, e: Native) {
+    let at = r.view.tree.find_slot(e.slot)
+    if at == NONE { return }
+    let id = r.view.tree.nodes[at.to_u64()].id
+    for i in 0..r.view.scrolls.len() {
+        if r.view.scrolls[i].id == id {
+            let old_y = r.view.scrolls[i].y
+            r.view.scrolls[i].x = e.n[0]
+            r.view.scrolls[i].y = e.n[1] + r.view.scrolls[i].late(e.n[4], e.n[5] - e.n[2])
+            if e.n[3] > 0.0 {
+                r.view.scrolls[i].width = e.n[2]
+                r.view.scrolls[i].height = e.n[3]
+            }
+            if e.n[4] != UNSET { r.view.scrolls[i].long = e.n[4] }
+            let over = e.n[1] < 0.0
+            if r.view.scrolls[i].page && over != r.view.scrolls[i].over { r.dirty = true }
+            r.view.scrolls[i].over = over
+            let y_moved = apart(old_y, r.view.scrolls[i].y) > 0.5
+            if y_moved {
+                r.wake_scroll_bar(i)
+                r.dirty = true
+            } else if r.view.scrolls[i].moved() {
+                r.dirty = true
+            }
+            return
+        }
+    }
+}
+
+priv fn Runtime.dragged<S: std.Storable, Msg: std.Clone + std.Storable>(mut r: Runtime<S, Msg>, slot: u32) {
+    let at = r.view.tree.find_slot(slot)
+    if at == NONE { return }
+    let i = r.view.scroll_at(r.view.tree.nodes[at.to_u64()].id)
+    if i == r.view.scrolls.len() { return }
+    r.wake_scroll_bar(i)
+    if !r.view.scrolls[i].jump.on { return }
+    r.view.scrolls[i].jump.on = false
+    r.dirty = true
+}`,
+  },
+  {
+    file: 'testing.blood',
+    name: 'Test.layout and Test.scroll_begin_drag helpers',
+    marker: 'pub fn Test.layout<',
+    oldText: `pub fn Test.scroll_in<S: std.Storable, Msg: std.Clone + std.Storable>(mut t: Test<S, Msg>, path: str, y: f32, long: f32) {`,
+    newText: `pub fn Test.layout<S: std.Storable, Msg: std.Clone + std.Storable>(mut t: Test<S, Msg>, path: str, width: f32, height: f32) {
+    let slot = t.slot(path)
+    assert slot != NONE
+    t.numbers(slot, E_LAYOUT, [0.0, 0.0, width, height])
+}
+
+pub fn Test.scroll_begin_drag<S: std.Storable, Msg: std.Clone + std.Storable>(mut t: Test<S, Msg>, path: str) {
+    t.event(path, E_SCROLL_BEGIN_DRAG)
+}
+
+pub fn Test.scroll_in<S: std.Storable, Msg: std.Clone + std.Storable>(mut t: Test<S, Msg>, path: str, y: f32, long: f32) {`,
+  },
 ]
 
 let patchedCount = 0
@@ -151,7 +433,8 @@ for (const root of ROOTS) {
     const filePath = path.join(root, patch.file)
     if (!fs.existsSync(filePath)) continue
     const content = fs.readFileSync(filePath, 'utf8')
-    if (content.includes(patch.marker)) continue
+    const markers = Array.isArray(patch.marker) ? patch.marker : [patch.marker]
+    if (markers.some((m) => content.includes(m))) continue
     if (!content.includes(patch.oldText)) {
       console.warn(`[patch-blood-native] Pattern "${patch.name}" not found in ${path.relative(appRoot, filePath)}; skipping.`)
       continue
