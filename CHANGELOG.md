@@ -3,16 +3,17 @@
 All notable changes to **Just Seen** are documented in this file.  
 This project uses UTC Calendar Versioning (`YYYY.MM.DD-HHMMZ`).
 
-## [2026.12.29-2335Z]
+## [2026.12.30-0107Z]
 
 ### Changed
-- **Raw Monolith ("黑水泥放映档案") Full UI Overhaul**: Replaced rounded pills, translucent glass buttons, gradients, and shadows with a raw, square, zero-decoration architectural black-and-crimson design system — pure OLED `#000000` canvas, solid 1px concrete hairline grids (`#242428`), `0px` square geometry across all buttons, inputs, bars, modals, and tight-seam 3-column poster grids, and high-contrast Blood Red (`#E01A1A`) action slabs and markers.
-- **Anti-Template Navigation Architecture**: Replaced the conventional top-right icon toolbar with a buttonless minimal masthead (custom 35mm wordmark + monospace count) paired with a docked 4-cell black concrete bottom rail (`片库 / 墙·轴 | 搜片 | 报告 | 设置`, with safe-area padding and a crisp crimson square update dot).
-- **Custom 35mm Cinephile Wordmark (D1)**: Added a bespoke transparent PNG wordmark (`assets/wordmark-d1.png`) combining an authentic 35mm double-frame vertical film strip (4 sprocket perforations per rail) in solid crimson with bold condensed cinema lettering.
-- **Architectural Detail Dossier & Matching 9:16 Report PNG**: Rebuilt Detail into a crisp left-poster / right-spec dossier with a 1px metadata ledger and bottom dual action dock (`改记录 | + 再刷`), and synchronized the native 1080×1920 Android Canvas report exporter (`ReportExporterModule.kt`) with the D1 35mm wordmark, 0px square bars, 1px grid tables, and tight 0px 6-poster wall.
+- **Frameless Black Concrete ("无框黑水泥 · 克制黑红") Full UI Overhaul**: Stripped away boxed tables, vertical divider lines, decorative red squares, and the bottom tab dock to return to extreme minimalism — deep concrete `#060608` canvas, restrained cinema crimson (`#D92332`, at most one focal accent per screen), and consistent micro-rounded square corners (`4px` posters / `5px` controls).
+- **Centered Symmetric Home Masthead (Full-Bleed Poster Wall)**: Centered pure-text bold `JUST SEEN` flanked symmetrically by frameless line icons (Search & Wall/Timeline on the left, Report & Settings on the right), centered frameless `全部 / 电影 / 剧集` filter tabs, and an uninterrupted 3-column poster wall extending to the bottom edge.
+- **Native System Typography with Elevated Bold Weights**: Removed external image wordmarks and forced monospace switches so all text and tabular numbers natively honor the user's Android system font, with globally lifted weights (`Heavy / Bold / Semibold / Medium`) and clearer secondary grays for comfortable OLED reading.
+- **De-Duplicated Detail Screen & Ultra-Minimal 5-Row Settings**: Merged duplicate metadata on Detail into a clean single-occurrence layout with one 5px crimson primary action bar (`再刷一次` / `记下一季`) and quiet bottom delete action; collapsed TMDB API Key and custom proxy editors in Settings into a clean 5-row checklist (expand inline on tap, auto-collapse on save).
+- **Synchronized 9:16 Report PNG Export**: Rebuilt `ReportExporterModule.kt` to match the frameless concrete layout with default Android bold typography and 12px micro-rounded posters, and removed the deprecated `wordmark-d1.png` asset.
 
-### Performance
-- **Zero-Effect Virtualized Rendering**: Eliminated gradients, shadows, and translucent overlays app-wide for minimal GPU overdraw and locked 120fps scrolling on 897+ title libraries.
+### Fixed
+- **Bidirectional Synced Fast Scrubber Across Report & All Scroll Screens**: Patched `blood-native` (`scripts/patch-blood-native.mjs`) with `View.scroll_metrics` and `Cmds.scroll_to_instant` so the right-edge scrubber tracks real native scroll position/content height in real time, seamlessly picks up from the current scroll offset when dragged, hides automatically on single-screen content, and responds instantaneously without `animated: true` scroll-fighting; also removed layout-animation conflict with the Report scope spring rail.
 
 ## [2026.12.29-1108Z]
 

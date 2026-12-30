@@ -644,6 +644,8 @@ pub fn on(mut s: State, move msg: Msg, mut cmds: native.Cmds<Msg>) {
         .OpenSettings => {
             cmds.animate()
             reset_sub_scrub(mut s)
+            s.settings_key_open = false
+            s.settings_proxy_open = false
             s.screen = .Settings
             clear_notice_now(mut s)
         }
@@ -695,37 +697,39 @@ pub fn on(mut s: State, move msg: Msg, mut cmds: native.Cmds<Msg>) {
             cmds.scroll_to(home_list_path(s.view_mode), 0.0)
             cmds.haptic(.Light)
         }
-        .ScrubHome(drag, track_h, max_y) => {
+        .ScrubHome(drag, track_h, max_y, cur_ratio) => {
             match drag.phase {
                 .Start => {
                     s.scrub_active = true
-                    s.scrub_start_ratio = s.scrub_ratio
+                    s.scrub_ratio = cur_ratio
+                    s.scrub_start_ratio = cur_ratio
                     cmds.haptic(.Light)
                 }
                 .Move => {
-                    let usable = if track_h > 44.0 { track_h - 44.0 } else { 1.0 }
+                    let usable = if track_h > 42.0 { track_h - 42.0 } else { 1.0 }
                     let r = clamp_f32(s.scrub_start_ratio + drag.y / usable, 0.0, 1.0)
                     s.scrub_ratio = r
                     let target_y = if max_y > 0.0 { r * max_y } else { 0.0 }
-                    cmds.scroll_to(home_list_path(s.view_mode), target_y)
+                    cmds.scroll_to_instant(home_list_path(s.view_mode), target_y)
                 }
                 .Lift => { s.scrub_active = false }
                 .Cancel => { s.scrub_active = false }
             }
         }
-        .ScrubSub(path, drag, track_h, max_y) => {
+        .ScrubSub(path, drag, track_h, max_y, cur_ratio) => {
             match drag.phase {
                 .Start => {
                     s.sub_scrub_active = true
-                    s.sub_scrub_start_ratio = s.sub_scrub_ratio
+                    s.sub_scrub_ratio = cur_ratio
+                    s.sub_scrub_start_ratio = cur_ratio
                     cmds.haptic(.Light)
                 }
                 .Move => {
-                    let usable = if track_h > 44.0 { track_h - 44.0 } else { 1.0 }
+                    let usable = if track_h > 42.0 { track_h - 42.0 } else { 1.0 }
                     let r = clamp_f32(s.sub_scrub_start_ratio + drag.y / usable, 0.0, 1.0)
                     s.sub_scrub_ratio = r
                     let target_y = if max_y > 0.0 { r * max_y } else { 0.0 }
-                    cmds.scroll_to(path, target_y)
+                    cmds.scroll_to_instant(path, target_y)
                 }
                 .Lift => { s.sub_scrub_active = false }
                 .Cancel => { s.sub_scrub_active = false }
@@ -760,10 +764,9 @@ pub fn on(mut s: State, move msg: Msg, mut cmds: native.Cmds<Msg>) {
 
         // Report
         .SetReportScope(sc) => {
-            cmds.animate()
             s.report_scope = move sc
             reset_sub_scrub(mut s)
-            cmds.scroll_to("root/sub_layer/rep_body/rep_scroll", 0.0)
+            cmds.scroll_to_instant("root/sub_layer/rep_body/rep_scroll", 0.0)
             cmds.haptic(.Select)
             enqueue_report_refresh(mut s, cmds.clock(), cmds.time())
         }
@@ -1404,9 +1407,25 @@ pub fn on(mut s: State, move msg: Msg, mut cmds: native.Cmds<Msg>) {
         }
 
         // Settings & JSON Backup
+        .ToggleSettingsKeyEditor => {
+            cmds.animate()
+            let next = !s.settings_key_open
+            s.settings_key_open = next
+            if next { s.settings_proxy_open = false } else { cmds.blur() }
+        }
+        .ToggleSettingsProxyEditor => {
+            cmds.animate()
+            let next = !s.settings_proxy_open
+            s.settings_proxy_open = next
+            if next { s.settings_key_open = false } else { cmds.blur() }
+        }
         .EditApiKey(v) => { s.api_key = move v }
         .EditProxyHost(v) => { s.proxy_host = move v }
         .SaveSettings => {
+            cmds.animate()
+            cmds.blur()
+            s.settings_key_open = false
+            s.settings_proxy_open = false
             save_config(s, mut cmds)
             cmds.haptic(.Success)
             show_notice(mut s, mut cmds, "已保存", true)
@@ -1787,113 +1806,102 @@ pub fn draw(s: State, mut v: native.View<Msg>) {
 
 priv fn draw_back_icon(mut v: native.View<Msg>, msg: Msg) {
     v.col("back", native.Style {
-        width: 44.0
-        height: 44.0
-        radius: 0.0
-        background: BG_PURE
-        border_right: 1.0
-        border_color: LINE_HAIR
-        align: .Center
-        justify: .Center
-        press_background: BG_ACTIVE
-    }) { v =>
-        v.on_press(msg.clone())
-        v.svg("ic_back", native.Svg { width: 18.0, height: 18.0, vb_width: 20.0, vb_height: 20.0 }, native.Style { width: 18.0, height: 18.0 }) { v =>
-            let st = native.Shape { fill: .None, stroke: .Solid(INK_PRIMARY), stroke_width: 2.0, stroke_cap: .Square, stroke_join: .Miter }
-            v.path("p", "M12.5 4.5L6.5 10L12.5 15.5", st)
-        }
-    }
-}
-
-priv fn draw_section_tag(mut v: native.View<Msg>, key: str, label: str) {
-    v.row(key, native.Style { gap: 8.0, align: .Center }) { v =>
-        v.col("sq", native.Style { width: 6.0, height: 6.0, radius: 0.0, background: BLOOD_RED }) { v => }
-        v.lines("lbl", label, 1, T_LABEL)
-    }
-}
-
-// 0px Architectural Segmented Ruler Item (1px solid divider grid + 2px Blood Red bottom active bar)
-priv fn draw_seg_item(mut v: native.View<Msg>, key: str, label: str, count_str: str, active: bool, compact: bool, has_right_div: bool, msg: Msg) {
-    let fsize: f32 = if compact { 12.5 } else { 13.5 }
-    v.col(key, native.Style {
-        flex: 1.0
+        width: 40.0
         height: 40.0
-        radius: 0.0
-        background: if active { BG_WELL } else { BG_PURE }
-        border_right: if has_right_div { 1.0 } else { 0.0 }
-        border_color: LINE_HAIR
+        radius: R_CTRL
         align: .Center
         justify: .Center
         press_background: BG_ACTIVE
     }) { v =>
         v.on_press(msg.clone())
-        v.row("lbl_row", native.Style { gap: 6.0, align: .Baseline }) { v =>
-            v.lines("l", label, 1, native.Style {
-                font_size: fsize
-                weight: if active { .Bold } else { .Medium }
-                color: if active { INK_PRIMARY } else { INK_TERTIARY }
-            })
-            if count_str.len() > 0 {
-                v.lines("c", count_str, 1, native.Style {
-                    font_size: if compact { 10.5 } else { 11.5 }
-                    weight: .Bold
-                    font: .Mono
-                    tabular: true
-                    color: if active { BLOOD_RED } else { INK_MUTED }
-                })
-            }
-        }
-        if active {
-            v.col("act_bar", native.Style {
-                position: .Absolute
-                left: 0.0
-                right: 0.0
-                bottom: 0.0
-                height: 2.0
-                background: BLOOD_RED
-            }) { v => }
+        v.svg("ic_back", native.Svg { width: 20.0, height: 20.0, vb_width: 24.0, vb_height: 24.0 }, native.Style { width: 20.0, height: 20.0 }) { v =>
+            let st = native.Shape { fill: .None, stroke: .Solid(INK_PRIMARY), stroke_width: 2.1, stroke_cap: .Round, stroke_join: .Round }
+            v.path("p", "M15 5.5L8.5 12L15 18.5", st)
         }
     }
 }
 
-// Compact horizontal flush tab item for Home top filter ruler (left-aligned, no pill box)
-priv fn draw_ruler_tab(mut v: native.View<Msg>, key: str, label: str, count_str: str, active: bool, compact: bool, msg: Msg) {
-    let fsize: f32 = if compact { 13.0 } else { 14.0 }
+priv fn draw_inset_rule(mut v: native.View<Msg>, key: str) {
+    v.col(key, native.Style { height: 1.0, margin_x: 18.0, background: LINE_HAIR }) { v => }
+}
+
+// Micro-rounded 2-option concrete toggle (for Editor date mode)
+priv fn draw_dual_toggle(mut v: native.View<Msg>, key: str, left_key: str, left_lbl: str, right_key: str, right_lbl: str, right_active: bool, left_msg: Msg, right_msg: Msg) {
+    v.row(key, native.Style {
+        height: 40.0
+        padding: 3.0
+        radius: R_CTRL
+        background: BG_WELL
+        gap: 3.0
+    }) { v =>
+        v.col(left_key, native.Style {
+            flex: 1.0
+            height: 34.0
+            radius: R_INNER
+            background: if !right_active { BLOOD_RED } else { BG_WELL }
+            align: .Center
+            justify: .Center
+            press_opacity: 0.80
+        }) { v =>
+            v.on_press(left_msg.clone())
+            v.lines("l", left_lbl, 1, native.Style {
+                font_size: 13.5
+                weight: if !right_active { .Bold } else { .Semibold }
+                color: if !right_active { INK_PRIMARY } else { INK_TERTIARY }
+            })
+        }
+        v.col(right_key, native.Style {
+            flex: 1.0
+            height: 34.0
+            radius: R_INNER
+            background: if right_active { BLOOD_RED } else { BG_WELL }
+            align: .Center
+            justify: .Center
+            press_opacity: 0.80
+        }) { v =>
+            v.on_press(right_msg.clone())
+            v.lines("l", right_lbl, 1, native.Style {
+                font_size: 13.5
+                weight: if right_active { .Bold } else { .Semibold }
+                color: if right_active { INK_PRIMARY } else { INK_TERTIARY }
+            })
+        }
+    }
+}
+
+// Centered frameless pure-text tab for Home Scheme A (bold warm white + centered 16px crimson bar)
+priv fn draw_center_tab(mut v: native.View<Msg>, key: str, label: str, count_str: str, active: bool, compact: bool, msg: Msg) {
+    let fsize: f32 = if compact { 13.5 } else { 14.5 }
     v.col(key, native.Style {
         height: 38.0
-        padding_x: if compact { 12.0 } else { 15.0 }
-        radius: 0.0
-        background: BG_PURE
+        padding_x: if compact { 4.0 } else { 6.0 }
+        align: .Center
         justify: .Center
-        press_background: BG_ACTIVE
+        press_opacity: 0.65
     }) { v =>
         v.on_press(msg.clone())
-        v.row("lbl_row", native.Style { gap: 6.0, align: .Baseline }) { v =>
+        v.row("lbl_row", native.Style { gap: 5.0, align: .Baseline }) { v =>
             v.lines("l", label, 1, native.Style {
                 font_size: fsize
-                weight: if active { .Bold } else { .Medium }
+                weight: if active { .Heavy } else { .Semibold }
                 color: if active { INK_PRIMARY } else { INK_TERTIARY }
             })
             if count_str.len() > 0 {
                 v.lines("c", count_str, 1, native.Style {
-                    font_size: if compact { 11.0 } else { 11.5 }
+                    font_size: if compact { 11.5 } else { 12.0 }
                     weight: .Bold
-                    font: .Mono
                     tabular: true
                     color: if active { BLOOD_RED } else { INK_MUTED }
                 })
             }
         }
-        if active {
-            v.col("act_bar", native.Style {
-                position: .Absolute
-                left: if compact { 12.0 } else { 15.0 }
-                right: if compact { 12.0 } else { 15.0 }
-                bottom: 0.0
-                height: 2.0
-                background: BLOOD_RED
-            }) { v => }
-        }
+        v.col("act_bar", native.Style {
+            margin_top: 4.0
+            width: 16.0
+            height: 2.5
+            radius: 1.5
+            background: if active { BLOOD_RED } else { BG_PURE }
+        }) { v => }
     }
 }
 
@@ -1914,48 +1922,30 @@ priv fn draw_update_modal(s: State, mut v: native.View<Msg>) {
             right: 0.0
             top: 0.0
             bottom: 0.0
-            background: native.BLACK.fade(0.86)
+            background: native.BLACK.fade(0.84)
         }) { v =>
             v.on_press(.CloseUpdateModal)
         }
         v.col("upd_card", native.Style {
             width: 316.0
             background: BG_WELL
-            radius: 0.0
+            radius: R_CTRL
             border_width: 1.0
             border_color: LINE_STRONG
-            border_top: 3.0
             padding: 22.0
             gap: 16.0
         }) { v =>
-            v.col("upd_top_red", native.Style {
-                position: .Absolute
-                left: -1.0
-                right: -1.0
-                top: -3.0
-                height: 3.0
-                background: BLOOD_RED
-            }) { v => }
-            v.col("upd_head", native.Style { gap: 8.0 }) { v =>
-                v.row("upd_tag_row", native.Style { gap: 8.0, align: .Center }) { v =>
-                    v.col("badge", native.Style {
-                        background: BLOOD_RED
-                        radius: 0.0
-                        padding_x: 8.0
-                        padding_y: 3.0
-                    }) { v =>
-                        v.text("upd_eyebrow", "发现新版本", native.Style { font_size: 11.0, weight: .Bold, color: INK_PRIMARY })
-                    }
-                }
-                v.text("upd_ver", s.update_info.versionName.clone(), native.Style { font_size: 18.0, weight: .Bold, color: INK_PRIMARY, font: .Mono, tabular: true })
+            v.col("upd_head", native.Style { gap: 6.0 }) { v =>
+                v.text("upd_eyebrow", "发现新版本", native.Style { font_size: 12.0, weight: .Bold, color: BLOOD_RED })
+                v.text("upd_ver", s.update_info.versionName.clone(), native.Style { font_size: 18.5, weight: .Heavy, color: INK_PRIMARY, tabular: true })
             }
             let notes_text = if s.update_info.notes.trim().len() > 0 {
                 s.update_info.notes.trim().clone()
             } else {
                 "常规修复与体验优化"
             }
-            v.text("upd_notes", notes_text, native.Style { font_size: 13.5, line_height: 22.0, color: INK_SECONDARY })
-            v.col("upd_acts", native.Style { gap: 8.0, padding_top: 4.0 }) { v =>
+            v.text("upd_notes", notes_text, native.Style { font_size: 14.0, line_height: 22.5, weight: .Medium, color: INK_SECONDARY })
+            v.col("upd_acts", native.Style { gap: 9.0, padding_top: 4.0 }) { v =>
                 v.button("btn_upd_dl", "前往下载", .OpenUpdateDownload, S_BTN_RED)
                 v.button("btn_upd_ign", "忽略此版本", .IgnoreCurrentUpdate, S_BTN_OUTLINE)
             }
@@ -1963,7 +1953,36 @@ priv fn draw_update_modal(s: State, mut v: native.View<Msg>) {
     }
 }
 
-// Reusable 0px square draggable right-edge fast scrubber used uniformly across all scrollable screens
+// Resolve real native scroll metrics (contentOffset.y, contentSize.height, layout.height) when available
+priv fn resolve_scroll_metrics(
+    v: native.View<Msg>,
+    path: str,
+    est_view_h: f32,
+    est_max_y: f32,
+    active: bool,
+    drag_ratio: f32,
+) -> (f32, f32, f32) {
+    let (sy, slong, sheight) = v.scroll_metrics(path)
+    let eff_view_h = if sheight > 120.0 { sheight } else { est_view_h }
+    let has_measured = slong > 0.0 && sheight > 0.0
+    let eff_max_y = if has_measured {
+        if slong > sheight { slong - sheight } else { 0.0 }
+    } else {
+        est_max_y
+    }
+    let eff_ratio = if active {
+        clamp_f32(drag_ratio, 0.0, 1.0)
+    } else if has_measured && eff_max_y > 1.0 {
+        clamp_f32(sy / eff_max_y, 0.0, 1.0)
+    } else if has_measured {
+        0.0
+    } else {
+        clamp_f32(drag_ratio, 0.0, 1.0)
+    }
+    (eff_view_h, eff_max_y, eff_ratio)
+}
+
+// Reusable micro-rounded draggable right-edge fast scrubber used uniformly across all scrollable screens
 priv fn draw_scrubber(
     mut v: native.View<Msg>,
     active: bool,
@@ -1975,8 +1994,8 @@ priv fn draw_scrubber(
     is_home: bool,
     scroll_path: str,
 ) {
-    if max_scroll_y <= 0.0 { return }
-    let track_h = if list_view_h - bottom - 20.0 > 160.0 { list_view_h - bottom - 20.0 } else { 160.0 }
+    if max_scroll_y <= 24.0 { return }
+    let track_h = if list_view_h - bottom - 20.0 > 120.0 { list_view_h - bottom - 20.0 } else { 120.0 }
     let thumb_h: f32 = 42.0
     let clamped_r = clamp_f32(ratio, 0.0, 1.0)
     let thumb_y = clamped_r * (track_h - thumb_h)
@@ -1984,49 +2003,33 @@ priv fn draw_scrubber(
     if active && tip_label.len() > 0 {
         v.row("scrub_tip", native.Style {
             position: .Absolute
-            right: 34.0
+            right: 28.0
             top: thumb_y + 8.0
-            background: BG_PURE
-            padding_x: 11.0
-            padding_y: 6.0
-            gap: 7.0
+            background: BG_PANEL
+            padding_x: 12.0
+            padding_y: 6.5
             align: .Center
-            radius: 0.0
+            radius: R_CTRL
             border_width: 1.0
             border_color: LINE_STRONG
-            border_left: 3.0
         }) { v =>
-            v.col("red_edge", native.Style {
-                position: .Absolute
-                left: -3.0
-                top: -1.0
-                bottom: -1.0
-                width: 3.0
-                background: BLOOD_RED
-            }) { v => }
-            let is_ascii = tip_label.len() > 0 && tip_label.byte(0) >= '0' && tip_label.byte(0) <= '9'
-            let tip_style = if is_ascii {
-                native.Style { font_size: 12.5, weight: .Bold, color: INK_PRIMARY, font: .Mono, tabular: true }
-            } else {
-                native.Style { font_size: 12.5, weight: .Bold, color: INK_PRIMARY }
-            }
-            v.text("st", tip_label, tip_style)
+            v.text("st", tip_label, native.Style { font_size: 12.5, weight: .Bold, color: INK_PRIMARY, tabular: true })
         }
     }
 
     v.col("scrubber", native.Style {
         position: .Absolute
-        right: 2.0
+        right: 0.0
         top: 10.0
         height: track_h
-        width: 26.0
+        width: 20.0
         align: .End
     }) { v =>
         if is_home {
-            v.on_drag { d => .ScrubHome(d, track_h, max_scroll_y) }
+            v.on_drag { d => .ScrubHome(d, track_h, max_scroll_y, clamped_r) }
         } else {
             let p = scroll_path.clone()
-            v.on_drag { d => .ScrubSub(p.clone(), d, track_h, max_scroll_y) }
+            v.on_drag { d => .ScrubSub(p.clone(), d, track_h, max_scroll_y, clamped_r) }
         }
         if active {
             v.col("track_bg", native.Style {
@@ -2034,18 +2037,18 @@ priv fn draw_scrubber(
                 right: 3.0
                 top: 0.0
                 bottom: 0.0
-                width: 1.0
-                radius: 0.0
+                width: 1.5
+                radius: 1.0
                 background: LINE_STRONG
             }) { v => }
         }
         v.col("thumb", native.Style {
             position: .Absolute
-            right: 1.0
+            right: 2.0
             top: thumb_y
             width: if active { 5.0 } else { 3.0 }
             height: thumb_h
-            radius: 0.0
+            radius: 2.5
             background: if active { BLOOD_RED } else { INK_TERTIARY }
         }) { v => }
     }
@@ -2056,61 +2059,47 @@ priv fn scrub_pct_label(ratio: f32) -> str {
     "${pct}%"
 }
 
-// Reusable animated 0px brutalist notice bar (solid black concrete + crimson left bar, smooth fade-out)
+// Reusable animated micro-rounded notice bar (clean solid concrete + smooth fade-out)
 priv fn draw_notice_bar(s: State, mut v: native.View<Msg>) {
     if s.notice.len() == 0 { return }
     let vis = v.spring("notice_vis_${s.notice_seq}", if s.notice_leaving { 0.0 } else { 1.0 }, native.SMOOTH)
     let dy = (1.0 - vis) * -6.0
     v.row("notice_bar_${s.notice_seq}", native.Style {
-        background: BG_WELL
-        radius: 0.0
-        padding_left: 12.0
-        padding_right: 6.0
-        padding_y: 8.0
+        background: BG_PANEL
+        radius: R_CTRL
+        padding_left: 14.0
+        padding_right: 8.0
+        padding_y: 9.0
         gap: 10.0
         justify: .Between
         align: .Center
-        border_width: 1.0
-        border_color: LINE_STRONG
         opacity: vis
         move_y: dy
     }) { v =>
-        v.col("n_edge", native.Style {
-            position: .Absolute
-            left: 0.0
-            top: 0.0
-            bottom: 0.0
-            width: 3.0
-            background: BLOOD_RED
-        }) { v => }
-        v.text("n_txt", s.notice, native.Style { flex: 1.0, font_size: 12.5, line_height: 18.0, weight: .Medium, color: INK_PRIMARY, padding_left: 4.0 })
+        v.text("n_txt", s.notice, native.Style { flex: 1.0, font_size: 13.0, line_height: 19.0, weight: .Semibold, color: INK_PRIMARY })
         v.col("n_close", native.Style {
             width: 28.0
             height: 28.0
-            radius: 0.0
-            background: BG_PURE
-            border_width: 1.0
-            border_color: LINE_HAIR
+            radius: R_INNER
             justify: .Center
             align: .Center
             press_background: BG_ACTIVE
         }) { v =>
             v.on_press(.DismissNotice)
-            v.svg("x_svg", native.Svg { width: 10.0, height: 10.0, vb_width: 10.0, vb_height: 10.0 }, native.Style { width: 10.0, height: 10.0 }) { v =>
-                let stroke = native.Shape { stroke: .Solid(INK_SECONDARY), stroke_width: 1.6, stroke_cap: .Square }
-                v.line("l1", 1.8, 1.8, 8.2, 8.2, stroke)
-                v.line("l2", 8.2, 1.8, 1.8, 8.2, stroke)
+            v.svg("x_svg", native.Svg { width: 11.0, height: 11.0, vb_width: 12.0, vb_height: 12.0 }, native.Style { width: 11.0, height: 11.0 }) { v =>
+                let stroke = native.Shape { stroke: .Solid(INK_SECONDARY), stroke_width: 1.8, stroke_cap: .Round }
+                v.line("l1", 2.0, 2.0, 10.0, 10.0, stroke)
+                v.line("l2", 10.0, 2.0, 2.0, 10.0, stroke)
             }
         }
     }
 }
 
-// 1. HOME: Buttonless 35mm Masthead + Square Filter Ruler + Raw Poster Wall + 4-Cell Concrete Bottom Dock
+// 1. HOME (Scheme A): Symmetric Centered Header + Centered Frameless Pure-Text Tabs + Full-Bleed 4px Poster Wall
 priv fn draw_home(s: State, mut v: native.View<Msg>) {
-    let top = v.env.top + 6.0
+    let top = v.env.top + 8.0
     let safe_bottom = v.env.bottom
-    let dock_h: f32 = 50.0 + safe_bottom
-    let list_bottom_pad: f32 = 16.0
+    let list_bottom_pad: f32 = safe_bottom + 18.0
     let screen_w = if v.env.width > 200.0 { v.env.width } else { 390.0 }
     let screen_h = if v.env.height > 400.0 { v.env.height } else { 840.0 }
     let narrow = screen_w < 365.0
@@ -2119,34 +2108,108 @@ priv fn draw_home(s: State, mut v: native.View<Msg>) {
     let genres = collect_all_genres(s.movies, s.filter_media)
     let is_filtering = s.filter_media != "全部" || s.filter_genre.len() > 0
 
-    // Buttonless Minimal Top Masthead + Square Filter Ruler
+    let side_w: f32 = if narrow { 72.0 } else { 80.0 }
+    let ico_sz: f32 = if narrow { 35.0 } else { 38.0 }
+
     v.col("home_top", native.Style {
         padding_top: top
+        padding_bottom: 4.0
         background: BG_PURE
     }) { v =>
-        // Row 1: D1 35mm Wordmark (tap to scroll top) | Red square + Monospace count
+        // Row 1: Strict Symmetric Masthead (Left: Search + Wall/Axis | Center: Film Mark + JUST SEEN | Right: Report + Settings)
         v.row("bar", native.Style {
-            padding_x: 14.0
-            height: 46.0
-            justify: .Between
+            padding_x: 12.0
+            height: 44.0
             align: .Center
-            border_bottom: 1.0
-            border_color: LINE_HAIR
         }) { v =>
-            v.row("brand", native.Style { align: .Center, padding_y: 4.0, press_opacity: 0.65 }) { v =>
+            v.row("bar_left", native.Style { width: side_w, align: .Center, gap: 2.0 }) { v =>
+                v.col("btn_search", native.Style {
+                    width: ico_sz
+                    height: ico_sz
+                    radius: R_CTRL
+                    align: .Center
+                    justify: .Center
+                    press_background: BG_ACTIVE
+                }) { v =>
+                    v.on_press(.OpenSearch)
+                    v.label("搜片")
+                    draw_icon_search(mut v, "ic_s", INK_PRIMARY)
+                }
+                v.col("btn_mode", native.Style {
+                    width: ico_sz
+                    height: ico_sz
+                    radius: R_CTRL
+                    align: .Center
+                    justify: .Center
+                    press_background: BG_ACTIVE
+                }) { v =>
+                    v.on_press(.ToggleViewMode)
+                    v.label(if s.view_mode == "grid" { "切换时间轴" } else { "切换海报墙" })
+                    if s.view_mode == "grid" {
+                        draw_icon_timeline(mut v, "ic_tl", INK_SECONDARY)
+                    } else {
+                        draw_icon_grid(mut v, "ic_gr", INK_PRIMARY)
+                    }
+                }
+            }
+
+            v.row("brand", native.Style {
+                flex: 1.0
+                height: 40.0
+                justify: .Center
+                align: .Center
+                press_opacity: 0.65
+            }) { v =>
                 v.on_press(.ScrollHomeTop)
                 v.label("Just Seen")
-                let wm_h: f32 = if narrow { 23.0 } else { 26.0 }
-                let wm_w: f32 = wm_h * 4.975
-                v.image("brand_wm", "asset:wordmark-d1.png", .Contain, native.Style { width: wm_w, height: wm_h })
+                v.lines("brand_txt", "JUST SEEN", 1, native.Style {
+                    font_size: if narrow { 18.0 } else { 20.0 }
+                    weight: .Heavy
+                    letter_spacing: if narrow { 1.8 } else { 2.4 }
+                    color: INK_PRIMARY
+                })
             }
-            v.row("cnt_wrap", native.Style { align: .Center, gap: 7.0 }) { v =>
-                v.col("cnt_sq", native.Style { width: 6.0, height: 6.0, radius: 0.0, background: BLOOD_RED }) { v => }
-                v.text("h_count", "${list.len()}", native.Style { font_size: 14.5, weight: .Bold, color: INK_SECONDARY, font: .Mono, tabular: true })
+
+            v.row("bar_right", native.Style { width: side_w, justify: .End, align: .Center, gap: 2.0 }) { v =>
+                v.col("btn_report", native.Style {
+                    width: ico_sz
+                    height: ico_sz
+                    radius: R_CTRL
+                    align: .Center
+                    justify: .Center
+                    press_background: BG_ACTIVE
+                }) { v =>
+                    v.on_press(.OpenReport)
+                    v.label("观影报告")
+                    draw_icon_report(mut v, "ic_rep", INK_SECONDARY)
+                }
+                v.col("btn_set", native.Style {
+                    width: ico_sz
+                    height: ico_sz
+                    radius: R_CTRL
+                    align: .Center
+                    justify: .Center
+                    press_background: BG_ACTIVE
+                }) { v =>
+                    v.on_press(.OpenSettings)
+                    v.label("设置")
+                    draw_icon_settings(mut v, "ic_set", INK_SECONDARY)
+                    if s.update_has_new {
+                        v.col("upd_dot", native.Style {
+                            position: .Absolute
+                            top: 6.0
+                            right: 5.0
+                            width: 6.0
+                            height: 6.0
+                            radius: 3.0
+                            background: BLOOD_RED
+                        }) { v => }
+                    }
+                }
             }
         }
 
-        // Row 2: Flush Square Media Filter Ruler
+        // Row 2: Centered Frameless Pure-Text Media Filter (All / Movies / TV)
         if s.movies.len() > 0 {
             let movie_cnt: u64 = 0
             let tv_cnt: u64 = 0
@@ -2156,27 +2219,30 @@ priv fn draw_home(s: State, mut v: native.View<Msg>) {
             let compact_seg = narrow || fs > 1.15
             v.row("seg_wrap", native.Style {
                 background: BG_PURE
-                border_bottom: 1.0
-                border_color: LINE_HAIR
+                justify: .Center
                 align: .Center
+                padding_top: 2.0
             }) { v =>
-                v.row("media_seg", native.Style { flex: 1.0, align: .Center }) { v =>
-                    draw_ruler_tab(mut v, "m_all", "全部", "${s.movies.len()}", s.filter_media == "全部", compact_seg, .SetFilterMedia("全部"))
-                    draw_ruler_tab(mut v, "m_movie", "电影", "$movie_cnt", s.filter_media == "电影", compact_seg, .SetFilterMedia("电影"))
-                    draw_ruler_tab(mut v, "m_tv", "剧集", "$tv_cnt", s.filter_media == "剧集", compact_seg, .SetFilterMedia("剧集"))
+                v.row("media_seg", native.Style {
+                    justify: .Center
+                    align: .Center
+                    gap: if compact_seg { 20.0 } else { 32.0 }
+                }) { v =>
+                    draw_center_tab(mut v, "m_all", "全部", "${s.movies.len()}", s.filter_media == "全部", compact_seg, .SetFilterMedia("全部"))
+                    draw_center_tab(mut v, "m_movie", "电影", "$movie_cnt", s.filter_media == "电影", compact_seg, .SetFilterMedia("电影"))
+                    draw_center_tab(mut v, "m_tv", "剧集", "$tv_cnt", s.filter_media == "剧集", compact_seg, .SetFilterMedia("剧集"))
                 }
             }
 
-            // Secondary Square Genre Strip (revealed cleanly when filtering Movies or TV)
+            // Secondary Micro-Rounded Genre Strip (revealed cleanly when filtering Movies or TV)
             if s.filter_media != "全部" && genres.len() > 0 {
                 v.strip("genre_strip", native.Style {
-                    gap: 6.0
+                    gap: 7.0
                     align: .Center
-                    padding_x: 12.0
-                    padding_y: 8.0
+                    padding_x: 14.0
+                    padding_top: 6.0
+                    padding_bottom: 6.0
                     background: BG_PURE
-                    border_bottom: 1.0
-                    border_color: LINE_HAIR
                 }, native.ScrollOptions { bars: false }) { v =>
                     v.button("g_all", "全部类型", .SetFilterGenre(""), sub_chip_style(s.filter_genre.len() == 0))
                     for i in 0..genres.len() {
@@ -2188,29 +2254,17 @@ priv fn draw_home(s: State, mut v: native.View<Msg>) {
         }
 
         if s.notice.len() > 0 {
-            v.col("home_notice_wrap", native.Style { padding_x: 12.0, padding_top: 8.0, padding_bottom: 4.0 }) { v =>
+            v.col("home_notice_wrap", native.Style { padding_x: 14.0, padding_top: 8.0, padding_bottom: 4.0 }) { v =>
                 draw_notice_bar(s, mut v)
             }
         }
     }
 
-    // Center Main Area: Empty State OR 0px Square Poster Wall / Concrete Ledger Timeline
+    // Center Main Area: Empty State OR Full-Bleed 4px Micro-Rounded Poster Wall / Frameless Timeline
     if list.len() == 0 {
-        v.col("empty_wrap", native.Style { flex: 1.0, justify: .Center, align: .Center, padding: 36.0, gap: 14.0 }) { v =>
-            v.col("e_badge", native.Style {
-                width: 48.0
-                height: 48.0
-                radius: 0.0
-                background: BG_PURE
-                border_width: 1.0
-                border_color: LINE_STRONG
-                justify: .Center
-                align: .Center
-            }) { v =>
-                v.col("e_sq", native.Style { width: 12.0, height: 12.0, radius: 0.0, background: BLOOD_RED }) { v => }
-            }
-            v.text("e_title", if s.movies.len() == 0 { "片库为空" } else { "没有匹配的记录" }, T_H2)
-            v.text("e_sub", if s.movies.len() == 0 { "点底部「搜片」，记下你看过的第一部作品。" } else { "换个筛选条件，或返回查看全部片库。" }, native.Style { text_align: .Center, ..T_SUB })
+        v.col("empty_wrap", native.Style { flex: 1.0, justify: .Center, align: .Center, padding: 36.0, padding_bottom: list_bottom_pad + 36.0, gap: 14.0 }) { v =>
+            v.text("e_title", if s.movies.len() == 0 { "片库还是空的" } else { "没有匹配的记录" }, T_H2)
+            v.text("e_sub", if s.movies.len() == 0 { "点左上角搜索图标，记下你看过的第一部作品。" } else { "换个筛选条件，或返回查看全部片库。" }, native.Style { text_align: .Center, ..T_SUB })
             if s.movies.len() == 0 {
                 v.button("e_add", "去搜片", .OpenSearch, S_BTN_RED)
             } else if is_filtering {
@@ -2218,16 +2272,16 @@ priv fn draw_home(s: State, mut v: native.View<Msg>) {
             }
         }
     } else {
-        // 0px Square Compact Poster Wall (4px concrete seams, zero border/shadow/gradient for locked 120fps)
-        let pad_x: f32 = 12.0
-        let gap: f32 = 4.0
+        // 4px Micro-Rounded Poster Wall (6px concrete seams, zero border/shadow/gradient for locked 120fps)
+        let pad_x: f32 = 14.0
+        let gap: f32 = 6.0
         let poster_w = (screen_w - pad_x * 2.0 - gap * 2.0) / 3.0
         let poster_h = poster_w * 1.5
         let n = list.len()
         let grid_rows = (n + 2) / 3
         let grid_row_h = poster_h + gap
-        // Concrete Ledger Timeline: 1px hairline dividers, zero card boxes
-        let tl_row_h: f32 = 104.0 + (fs - 1.0) * 52.0
+        // Frameless Film Ledger Timeline: bold typography, inset hairline divider, 4px poster
+        let tl_row_h: f32 = 108.0 + (fs - 1.0) * 52.0
         let total_rows = if s.view_mode == "grid" { grid_rows } else { n }
         let content_h = if s.view_mode == "grid" {
             grid_rows.to_f32() * grid_row_h + list_bottom_pad + 8.0
@@ -2237,12 +2291,12 @@ priv fn draw_home(s: State, mut v: native.View<Msg>) {
         let extra_top: f32 = (if s.filter_media != "全部" && genres.len() > 0 { 44.0 } else { 0.0 })
             + (if s.notice.len() > 0 { 52.0 } else { 0.0 })
             + (fs - 1.0) * 20.0
-        let list_view_h = if screen_h - top - 88.0 - dock_h - extra_top > 180.0 { screen_h - top - 88.0 - dock_h - extra_top } else { 180.0 }
+        let list_view_h = if screen_h - top - 88.0 - extra_top > 180.0 { screen_h - top - 88.0 - extra_top } else { 180.0 }
         let max_scroll_y = if content_h > list_view_h { content_h - list_view_h } else { 0.0 }
 
         v.col("list_area", native.Style { flex: 1.0, background: BG_PURE }) { v =>
             if s.view_mode == "grid" {
-                v.list_with("home_grid", grid_rows, grid_row_h, native.Style { flex: 1.0, padding_x: pad_x, padding_top: 8.0, padding_bottom: list_bottom_pad }, native.ScrollOptions { bars: false }) { v, r =>
+                v.list_with("home_grid", grid_rows, grid_row_h, native.Style { flex: 1.0, padding_x: pad_x, padding_top: 6.0, padding_bottom: list_bottom_pad }, native.ScrollOptions { bars: false }) { v, r =>
                     let start = r * 3
                     v.row("gr", native.Style { gap, align: .Start }) { v =>
                         for c in 0..3 {
@@ -2256,15 +2310,15 @@ priv fn draw_home(s: State, mut v: native.View<Msg>) {
                                     v.col("box", native.Style {
                                         width: poster_w
                                         height: poster_h
-                                        radius: 0.0
-                                        background: BG_PANEL
+                                        radius: R_POSTER
+                                        background: BG_WELL
                                         overflow: .Hidden
                                     }) { v =>
                                         if uri.len() > 0 {
                                             v.image("img", uri, .Cover, native.Style { width: poster_w, height: poster_h })
                                         } else {
-                                            v.col("ph", native.Style { flex: 1.0, justify: .Center, align: .Center, padding: 8.0, border_width: 1.0, border_color: LINE_HAIR }) { v =>
-                                                v.text("ph_t", m.title, native.Style { font_size: 12.0, weight: .Bold, color: INK_SECONDARY, text_align: .Center })
+                                            v.col("ph", native.Style { flex: 1.0, justify: .Center, align: .Center, padding: 8.0 }) { v =>
+                                                v.text("ph_t", m.title, native.Style { font_size: 12.5, weight: .Bold, color: INK_SECONDARY, text_align: .Center })
                                             }
                                         }
                                     }
@@ -2274,95 +2328,84 @@ priv fn draw_home(s: State, mut v: native.View<Msg>) {
                     }
                 }
             } else {
-                // Concrete Film Ledger Timeline (pure black, 1px hairline row dividers, 0px posters, blood-red rewatch badge)
+                // Frameless Timeline (no borders around posters/badges, crisp hairline row rule)
                 v.list_with("home_tl", n, tl_row_h, native.Style { flex: 1.0, padding_bottom: list_bottom_pad }, native.ScrollOptions { bars: false }) { v, i =>
                     let m = s.movies[list[i]]
                     let uri = poster_display_uri(m)
                     let date_is_numeric = !m.date_unknown && m.watched_date.trim().len() > 0
-                    let wdate = if date_is_numeric { m.watched_date.clone() } else { "----.--.--" }
-                    v.row("tl", native.Style {
-                        height: tl_row_h
-                        background: BG_PURE
-                        padding_x: 14.0
-                        padding_y: 10.0
-                        gap: 13.0
-                        align: .Center
-                        border_bottom: 1.0
-                        border_color: LINE_HAIR
-                        press_background: BG_WELL
-                    }) { v =>
-                        v.on_press(.OpenDetail(m.media_type.clone(), m.tmdb_id))
-                        v.col("pbox", native.Style {
-                            width: 54.0
-                            height: 81.0
-                            radius: 0.0
-                            background: BG_PANEL
-                            border_width: 1.0
+                    let wdate = if date_is_numeric { m.watched_date.clone() } else { "未知日期" }
+                    v.col("tl_wrap", native.Style { height: tl_row_h, padding_x: 18.0, background: BG_PURE }) { v =>
+                        v.row("tl", native.Style {
+                            flex: 1.0
+                            padding_y: 12.0
+                            gap: 14.0
+                            align: .Center
+                            border_bottom: 1.0
                             border_color: LINE_HAIR
-                            overflow: .Hidden
+                            press_background: BG_WELL
                         }) { v =>
-                            if uri.len() > 0 {
-                                v.image("img", uri, .Cover, native.Style { width: 54.0, height: 81.0 })
-                            } else {
-                                v.col("ph", native.Style { flex: 1.0, justify: .Center, align: .Center }) { v =>
-                                    v.text("p", "无图", T_MICRO)
-                                }
-                            }
-                        }
-                        v.col("meta", native.Style { flex: 1.0, gap: 5.0, justify: .Center }) { v =>
-                            v.row("trow", native.Style { justify: .Between, align: .Center, gap: 8.0 }) { v =>
-                                v.lines("title", m.title, 1, native.Style { flex: 1.0, ..T_TITLE })
-                                v.col("mbadge", native.Style {
-                                    background: BG_PURE
-                                    border_width: 1.0
-                                    border_color: LINE_HAIR
-                                    radius: 0.0
-                                    padding_x: 5.0
-                                    padding_y: 1.5
-                                }) { v =>
-                                    v.text("mtag", media_label(m.media_type), native.Style { font_size: 10.0, weight: .Bold, color: INK_TERTIARY })
-                                }
-                            }
-                            v.row("drow", native.Style { gap: 8.0, align: .Center }) { v =>
-                                v.text("date", wdate, native.Style {
-                                    font_size: 12.0
-                                    weight: .Bold
-                                    color: if date_is_numeric { INK_PRIMARY } else { INK_MUTED }
-                                    font: .Mono
-                                    tabular: true
-                                })
-                                if m.logs.len() > 1 {
-                                    let cnt_txt = if m.media_type == "tv" { "${m.logs.len()}季" } else { "${m.logs.len()}刷" }
-                                    v.col("multi", native.Style {
-                                        background: BLOOD_RED
-                                        radius: 0.0
-                                        padding_x: 6.0
-                                        padding_y: 1.5
-                                    }) { v =>
-                                        v.text("mcnt", cnt_txt, native.Style { font_size: 10.5, weight: .Bold, color: INK_PRIMARY })
+                            v.on_press(.OpenDetail(m.media_type.clone(), m.tmdb_id))
+                            v.col("pbox", native.Style {
+                                width: 54.0
+                                height: 81.0
+                                radius: R_POSTER
+                                background: BG_WELL
+                                overflow: .Hidden
+                            }) { v =>
+                                if uri.len() > 0 {
+                                    v.image("img", uri, .Cover, native.Style { width: 54.0, height: 81.0 })
+                                } else {
+                                    v.col("ph", native.Style { flex: 1.0, justify: .Center, align: .Center }) { v =>
+                                        v.text("p", "无图", T_MICRO)
                                     }
                                 }
                             }
-                            let dir_str = if m.director.len() > 0 { " / ${m.director}" } else { "" }
-                            let extra_str = if m.media_type == "tv" && m.seasons > 0 {
-                                " / 共${m.seasons}季"
-                            } else if m.runtime > 0 {
-                                " / ${m.runtime}分钟"
-                            } else {
-                                ""
-                            }
-                            v.lines("info", "${m.year}$dir_str$extra_str", 1, T_SUB)
-                            if m.genres.len() > 0 {
-                                v.lines("gen", join_tags(m.genres), 1, T_MICRO)
+                            v.col("meta", native.Style { flex: 1.0, gap: 5.0, justify: .Center }) { v =>
+                                v.row("trow", native.Style { justify: .Between, align: .Center, gap: 8.0 }) { v =>
+                                    v.lines("title", m.title, 1, native.Style { flex: 1.0, ..T_TITLE })
+                                    v.text("mtag", media_label(m.media_type), native.Style { font_size: 11.5, weight: .Bold, color: INK_TERTIARY })
+                                }
+                                v.row("drow", native.Style { gap: 8.0, align: .Center }) { v =>
+                                    v.text("date", wdate, native.Style {
+                                        font_size: 12.5
+                                        weight: .Bold
+                                        color: if date_is_numeric { INK_PRIMARY } else { INK_TERTIARY }
+                                        tabular: true
+                                    })
+                                    if m.logs.len() > 1 {
+                                        let cnt_txt = if m.media_type == "tv" { "${m.logs.len()}季" } else { "${m.logs.len()}刷" }
+                                        v.col("multi", native.Style {
+                                            background: BLOOD_RED
+                                            radius: R_INNER
+                                            padding_x: 6.0
+                                            padding_y: 1.5
+                                        }) { v =>
+                                            v.text("mcnt", cnt_txt, native.Style { font_size: 11.0, weight: .Bold, color: INK_PRIMARY })
+                                        }
+                                    }
+                                }
+                                let dir_str = if m.director.len() > 0 { " · ${m.director}" } else { "" }
+                                let extra_str = if m.media_type == "tv" && m.seasons > 0 {
+                                    " · 共${m.seasons}季"
+                                } else if m.runtime > 0 {
+                                    " · ${m.runtime}分钟"
+                                } else {
+                                    ""
+                                }
+                                v.lines("info", "${m.year}$dir_str$extra_str", 1, T_SUB)
+                                if m.genres.len() > 0 {
+                                    v.lines("gen", join_tags(m.genres), 1, T_MICRO)
+                                }
                             }
                         }
                     }
                 }
             }
 
-            // Draggable right-edge 0px fast scrubber
-            if total_rows > 8 && max_scroll_y > 0.0 {
-                let est_idx_f = clamp_f32(s.scrub_ratio, 0.0, 1.0) * (n - 1).to_f32()
+            // Draggable right-edge micro-rounded fast scrubber (synced with live scroll position)
+            let (home_vh, home_max_y, home_ratio) = resolve_scroll_metrics(v, home_list_path(s.view_mode), list_view_h, max_scroll_y, s.scrub_active, s.scrub_ratio)
+            if total_rows > 8 && home_max_y > 24.0 {
+                let est_idx_f = clamp_f32(home_ratio, 0.0, 1.0) * (n - 1).to_f32()
                 let est_idx = est_idx_f.to_u64()
                 let safe_idx = if est_idx < n { est_idx } else { n - 1 }
                 let cur_m = s.movies[list[safe_idx]]
@@ -2371,98 +2414,7 @@ priv fn draw_home(s: State, mut v: native.View<Msg>) {
                 } else {
                     cur_m.watched_date[0..7].clone()
                 }
-                draw_scrubber(mut v, s.scrub_active, s.scrub_ratio, list_view_h, list_bottom_pad, max_scroll_y, scrub_label, true, "")
-            }
-        }
-    }
-
-    // Bottom 4-Cell Black Concrete Dock (always docked at bottom of Home, consumes safe_bottom)
-    let mode_label = if s.view_mode == "grid" { "片库 / 墙" } else { "片库 / 轴" }
-    let dock_fsize: f32 = if narrow || fs > 1.2 { 12.5 } else { 13.5 }
-    v.row("home_dock", native.Style {
-        background: BG_PURE
-        border_top: 1.0
-        border_color: LINE_HAIR
-        padding_bottom: safe_bottom
-    }) { v =>
-        // Cell 1: Active Library View Switcher (Grid <-> Timeline) with 2px Blood Red top bar
-        v.col("btn_mode", native.Style {
-            flex: 1.0
-            height: 50.0
-            radius: 0.0
-            background: BG_PURE
-            border_right: 1.0
-            border_color: LINE_HAIR
-            align: .Center
-            justify: .Center
-            press_background: BG_ACTIVE
-        }) { v =>
-            v.on_press(.ToggleViewMode)
-            v.col("dock_act", native.Style {
-                position: .Absolute
-                left: 0.0
-                right: 0.0
-                top: 0.0
-                height: 2.0
-                background: BLOOD_RED
-            }) { v => }
-            v.lines("lbl", mode_label, 1, native.Style { font_size: dock_fsize, weight: .Bold, color: INK_PRIMARY })
-        }
-
-        // Cell 2: Unified Search
-        v.col("btn_search", native.Style {
-            flex: 1.0
-            height: 50.0
-            radius: 0.0
-            background: BG_PURE
-            border_right: 1.0
-            border_color: LINE_HAIR
-            align: .Center
-            justify: .Center
-            press_background: BG_ACTIVE
-        }) { v =>
-            v.on_press(.OpenSearch)
-            v.lines("lbl", "搜片", 1, native.Style { font_size: dock_fsize, weight: .Bold, color: INK_SECONDARY })
-        }
-
-        // Cell 3: Cinema Report
-        v.col("btn_report", native.Style {
-            flex: 1.0
-            height: 50.0
-            radius: 0.0
-            background: BG_PURE
-            border_right: 1.0
-            border_color: LINE_HAIR
-            align: .Center
-            justify: .Center
-            press_background: BG_ACTIVE
-        }) { v =>
-            v.on_press(.OpenReport)
-            v.lines("lbl", "报告", 1, native.Style { font_size: dock_fsize, weight: .Bold, color: INK_SECONDARY })
-        }
-
-        // Cell 4: Settings (with crisp 6x6 Blood Red square dot when new version is available)
-        v.col("btn_set", native.Style {
-            flex: 1.0
-            height: 50.0
-            radius: 0.0
-            background: BG_PURE
-            align: .Center
-            justify: .Center
-            press_background: BG_ACTIVE
-        }) { v =>
-            v.on_press(.OpenSettings)
-            v.row("set_lbl_row", native.Style { align: .Start, gap: 4.0 }) { v =>
-                v.lines("lbl", "设置", 1, native.Style { font_size: dock_fsize, weight: .Bold, color: INK_SECONDARY })
-                if s.update_has_new {
-                    v.col("upd_dot", native.Style {
-                        width: 6.0
-                        height: 6.0
-                        radius: 0.0
-                        margin_top: 1.0
-                        background: BLOOD_RED
-                    }) { v => }
-                }
+                draw_scrubber(mut v, s.scrub_active, home_ratio, home_vh, list_bottom_pad, home_max_y, scrub_label, true, "")
             }
         }
     }
@@ -2470,7 +2422,7 @@ priv fn draw_home(s: State, mut v: native.View<Msg>) {
 
 // 2. UNIFIED SEARCH SCREEN (Instant Local Library Search + On-Demand TMDB Search)
 priv fn draw_search(s: State, mut v: native.View<Msg>) {
-    let top = v.env.top + 6.0
+    let top = v.env.top + 8.0
     let bottom = v.env.bottom + 24.0
     let screen_w = if v.env.width > 200.0 { v.env.width } else { 390.0 }
     let narrow = screen_w < 365.0
@@ -2478,13 +2430,13 @@ priv fn draw_search(s: State, mut v: native.View<Msg>) {
     let local_hits = local_search_indices(s)
 
     v.col("search_top", native.Style { padding_top: top, background: BG_PURE }) { v =>
-        v.row("s_bar", native.Style { height: 44.0, align: .Center, border_bottom: 1.0, border_color: LINE_HAIR }) { v =>
+        v.row("s_bar", native.Style { height: 46.0, padding_x: 12.0, align: .Center, gap: 6.0 }) { v =>
             draw_back_icon(mut v, .BackFromSearch)
-            v.text("s_title", if s.rematch_active { "重新匹配资料" } else { "搜片" }, native.Style { flex: 1.0, padding_left: 14.0, ..T_H2 })
+            v.text("s_title", if s.rematch_active { "重新匹配资料" } else { "搜片" }, native.Style { flex: 1.0, ..T_H2 })
         }
-        v.row("s_row", native.Style { padding_x: 14.0, padding_y: 10.0, gap: if narrow { 6.0 } else { 8.0 }, align: .Center, border_bottom: 1.0, border_color: LINE_HAIR }) { v =>
+        v.row("s_row", native.Style { padding_x: 16.0, padding_top: 4.0, padding_bottom: 12.0, gap: if narrow { 6.0 } else { 8.0 }, align: .Center }) { v =>
             let input_style = if narrow {
-                native.Style { flex: 1.0, padding_x: 10.0, ..S_INPUT }
+                native.Style { flex: 1.0, padding_x: 11.0, ..S_INPUT }
             } else {
                 native.Style { flex: 1.0, ..S_INPUT }
             }
@@ -2496,24 +2448,26 @@ priv fn draw_search(s: State, mut v: native.View<Msg>) {
                 v.button("clr", "清空", .ClearSearchQuery, S_BTN_TEXT)
             }
             v.button("go", if s.searching { "..." } else { "TMDB" }, .StartSearch, native.Style {
-                padding_x: if narrow { 12.0 } else { 14.0 }
+                padding_x: if narrow { 13.0 } else { 15.0 }
                 padding_y: 11.5
                 ..S_BTN_RED
             })
         }
+        draw_inset_rule(mut v, "s_rule")
         if s.rematch_active {
             v.col("rm_banner", native.Style {
+                margin_x: 16.0
+                margin_top: 10.0
                 background: BLOOD_RED_DARK
-                border_bottom: 1.0
-                border_color: BLOOD_RED
+                radius: R_CTRL
                 padding_x: 14.0
-                padding_y: 9.0
+                padding_y: 10.0
             }) { v =>
-                v.text("rm_hint", "选择正确的 TMDB 条目替换资料；若片库已有目标作品将自动合并记录", native.Style { font_size: 12.0, line_height: 18.0, color: BLOOD_RED_INK })
+                v.text("rm_hint", "选择正确的 TMDB 条目替换资料；若片库已有目标作品将自动合并记录", native.Style { font_size: 12.5, line_height: 19.0, weight: .Semibold, color: BLOOD_RED_INK })
             }
         }
         if s.notice.len() > 0 {
-            v.col("sn_wrap", native.Style { padding_x: 14.0, padding_top: 8.0 }) { v =>
+            v.col("sn_wrap", native.Style { padding_x: 16.0, padding_top: 10.0 }) { v =>
                 draw_notice_bar(s, mut v)
             }
         }
@@ -2549,26 +2503,24 @@ priv fn draw_search(s: State, mut v: native.View<Msg>) {
         }
 
         if !s.rematch_active && q_trimmed.len() == 0 && !s.searching && s.search_results.len() == 0 {
-            v.col("s_hint", native.Style { padding_y: 68.0, padding_x: 24.0, align: .Center, gap: 10.0 }) { v =>
-                v.col("s_sq", native.Style { width: 10.0, height: 10.0, radius: 0.0, background: BLOOD_RED }) { v => }
-                v.text("sh1", "查找已看记录，或去 TMDB 记新片", native.Style { font_size: 14.0, weight: .Bold, color: INK_SECONDARY })
+            v.col("s_hint", native.Style { padding_y: 72.0, padding_x: 24.0, align: .Center, gap: 10.0 }) { v =>
+                draw_icon_search(mut v, "sh_ico", INK_MUTED)
+                v.text("sh1", "查找已看记录，或去 TMDB 记新片", native.Style { font_size: 14.5, weight: .Bold, color: INK_SECONDARY })
                 v.text("sh2", "输入后实时过滤本地片库，按回车或点 TMDB 搜新片", native.Style { text_align: .Center, ..T_MICRO })
             }
         }
 
-        // Section 1: Instant Local Library Matches (pure black ledger rows, 1px hairline)
+        // Section 1: Instant Local Library Matches (frameless rows, inset hairline)
         if !s.rematch_active && q_trimmed.len() > 0 && local_hits.len() > 0 {
             let loc_count_label = if local_hits.len() > 15 { "15 / ${local_hits.len()}" } else { "${local_hits.len()}" }
             v.row("loc_head", native.Style {
                 justify: .Between
-                align: .Center
-                padding_x: 14.0
-                padding_y: 9.0
-                background: BG_WELL
-                border_bottom: 1.0
-                border_color: LINE_HAIR
+                align: .Baseline
+                padding_x: 18.0
+                padding_top: 16.0
+                padding_bottom: 8.0
             }) { v =>
-                draw_section_tag(mut v, "lh_t", "片库中已看过")
+                v.text("lh_t", "片库中已看过", T_LABEL)
                 v.text("lh_c", loc_count_label, T_MONO_MICRO)
             }
             let loc_limit = if local_hits.len() > 15 { 15 } else { local_hits.len() }
@@ -2577,7 +2529,7 @@ priv fn draw_search(s: State, mut v: native.View<Msg>) {
                 let uri = poster_display_uri(m)
                 let key = entry_key(m.media_type, m.tmdb_id)
                 let date_is_num = !m.date_unknown && m.watched_date.trim().len() > 0
-                let wdate = if date_is_num { m.watched_date.clone() } else { "----.--.--" }
+                let wdate = if date_is_num { m.watched_date.clone() } else { "未知日期" }
                 let extra = if m.logs.len() > 1 {
                     if m.media_type == "tv" { "${m.logs.len()}季" } else { "${m.logs.len()}刷" }
                 } else if m.media_type == "tv" && m.logs.len() == 1 && m.logs[0].season_label.len() > 0 {
@@ -2586,10 +2538,9 @@ priv fn draw_search(s: State, mut v: native.View<Msg>) {
                     ""
                 }
                 v.row("loc_$key", native.Style {
-                    background: BG_PURE
-                    padding_x: 14.0
-                    padding_y: 11.0
-                    gap: 13.0
+                    margin_x: 18.0
+                    padding_y: 12.0
+                    gap: 14.0
                     align: .Center
                     border_bottom: 1.0
                     border_color: LINE_HAIR
@@ -2599,10 +2550,8 @@ priv fn draw_search(s: State, mut v: native.View<Msg>) {
                     v.col("pbox", native.Style {
                         width: 50.0
                         height: 75.0
-                        radius: 0.0
-                        background: BG_PANEL
-                        border_width: 1.0
-                        border_color: LINE_HAIR
+                        radius: R_POSTER
+                        background: BG_WELL
                         overflow: .Hidden
                     }) { v =>
                         if uri.len() > 0 {
@@ -2616,25 +2565,22 @@ priv fn draw_search(s: State, mut v: native.View<Msg>) {
                     v.col("info", native.Style { flex: 1.0, gap: 5.0, justify: .Center }) { v =>
                         v.row("trow", native.Style { justify: .Between, align: .Center, gap: 8.0 }) { v =>
                             v.lines("t", m.title, 1, native.Style { flex: 1.0, ..T_TITLE })
-                            v.col("mbadge", native.Style { background: BG_PURE, border_width: 1.0, border_color: LINE_HAIR, radius: 0.0, padding_x: 5.0, padding_y: 1.5 }) { v =>
-                                v.text("mt", media_label(m.media_type), native.Style { font_size: 10.0, weight: .Bold, color: INK_TERTIARY })
-                            }
+                            v.text("mt", media_label(m.media_type), native.Style { font_size: 11.5, weight: .Bold, color: INK_TERTIARY })
                         }
                         v.row("wd_row", native.Style { gap: 8.0, align: .Center }) { v =>
                             v.text("wd", wdate, native.Style {
-                                font_size: 12.0
+                                font_size: 12.5
                                 weight: .Bold
-                                color: if date_is_num { INK_PRIMARY } else { INK_MUTED }
-                                font: .Mono
+                                color: if date_is_num { INK_PRIMARY } else { INK_TERTIARY }
                                 tabular: true
                             })
                             if extra.len() > 0 {
-                                v.col("ex_pill", native.Style { background: BLOOD_RED, radius: 0.0, padding_x: 6.0, padding_y: 1.5 }) { v =>
-                                    v.text("ex", extra, native.Style { font_size: 10.5, weight: .Bold, color: INK_PRIMARY })
+                                v.col("ex_pill", native.Style { background: BLOOD_RED, radius: R_INNER, padding_x: 6.0, padding_y: 1.5 }) { v =>
+                                    v.text("ex", extra, native.Style { font_size: 11.0, weight: .Bold, color: INK_PRIMARY })
                                 }
                             }
                         }
-                        let dir_s = if m.director.len() > 0 { " / ${m.director}" } else { "" }
+                        let dir_s = if m.director.len() > 0 { " · ${m.director}" } else { "" }
                         v.lines("sub", "${m.year}$dir_s", 1, T_SUB)
                     }
                 }
@@ -2644,7 +2590,7 @@ priv fn draw_search(s: State, mut v: native.View<Msg>) {
         // Smart TMDB trigger when query is typed and TMDB hasn't returned results
         if q_trimmed.len() > 0 && !s.searching && s.search_results.len() == 0 {
             let searched_same = s.search_completed && s.search_submitted_query == q_trimmed
-            v.col("tmdb_cta", native.Style { padding_x: 14.0, padding_y: 18.0, gap: 12.0 }) { v =>
+            v.col("tmdb_cta", native.Style { padding_x: 18.0, padding_y: 20.0, gap: 12.0 }) { v =>
                 if searched_same {
                     v.text("no_tmdb", "TMDB 未找到「$q_trimmed」", native.Style { text_align: .Center, ..T_SUB })
                     v.button("retry_tmdb", "重新搜索", .StartSearch, S_BTN_OUTLINE)
@@ -2659,18 +2605,16 @@ priv fn draw_search(s: State, mut v: native.View<Msg>) {
             }
         }
 
-        // Section 2: Online TMDB Results (0px square ledger rows)
+        // Section 2: Online TMDB Results (frameless micro-rounded rows)
         if s.search_results.len() > 0 {
             v.row("tmdb_head", native.Style {
                 justify: .Between
-                align: .Center
-                padding_x: 14.0
-                padding_y: 9.0
-                background: BG_WELL
-                border_bottom: 1.0
-                border_color: LINE_HAIR
+                align: .Baseline
+                padding_x: 18.0
+                padding_top: 16.0
+                padding_bottom: 8.0
             }) { v =>
-                draw_section_tag(mut v, "th_t", "TMDB 搜索结果")
+                v.text("th_t", "TMDB 搜索结果", T_LABEL)
                 v.text("th_c", "${s.search_results.len()}", T_MONO_MICRO)
             }
             let limit = if s.search_results.len() > 15 { 15 } else { s.search_results.len() }
@@ -2686,10 +2630,9 @@ priv fn draw_search(s: State, mut v: native.View<Msg>) {
                 let already = find_movie_idx(s.movies, mt, item.id) is .Some(_)
                 let key = entry_key(mt, item.id)
                 v.row("sr_$key", native.Style {
-                    background: BG_PURE
-                    padding_x: 14.0
-                    padding_y: 12.0
-                    gap: 13.0
+                    margin_x: 18.0
+                    padding_y: 13.0
+                    gap: 14.0
                     align: .Start
                     border_bottom: 1.0
                     border_color: LINE_HAIR
@@ -2699,10 +2642,8 @@ priv fn draw_search(s: State, mut v: native.View<Msg>) {
                     v.col("pbox", native.Style {
                         width: 60.0
                         height: 90.0
-                        radius: 0.0
-                        background: BG_PANEL
-                        border_width: 1.0
-                        border_color: LINE_HAIR
+                        radius: R_POSTER
+                        background: BG_WELL
                         overflow: .Hidden
                     }) { v =>
                         if art_ready && p.len() > 0 {
@@ -2710,7 +2651,7 @@ priv fn draw_search(s: State, mut v: native.View<Msg>) {
                         } else {
                             v.col("np", native.Style { flex: 1.0, justify: .Center, align: .Center }) { v =>
                                 if !art_ready {
-                                    v.spinner("psp", INK_MUTED)
+                                    v.spinner("psp", INK_TERTIARY)
                                 } else {
                                     v.text("nt", "无海报", T_MICRO)
                                 }
@@ -2720,51 +2661,47 @@ priv fn draw_search(s: State, mut v: native.View<Msg>) {
                     v.col("info", native.Style { flex: 1.0, gap: 6.0 }) { v =>
                         v.row("trow", native.Style { justify: .Between, align: .Center, gap: 6.0 }) { v =>
                             v.lines("t", title, 2, native.Style { flex: 1.0, ..T_TITLE })
-                            v.row("tags", native.Style { gap: 5.0, align: .Center }) { v =>
+                            v.row("tags", native.Style { gap: 6.0, align: .Center }) { v =>
                                 if already {
                                     v.col("in_wrap", native.Style {
                                         background: BLOOD_RED
-                                        radius: 0.0
+                                        radius: R_INNER
                                         padding_x: 6.0
                                         padding_y: 2.0
                                     }) { v =>
-                                        v.text("in_lib", "已看过", native.Style { font_size: 10.5, weight: .Bold, color: INK_PRIMARY })
+                                        v.text("in_lib", "已看过", native.Style { font_size: 11.0, weight: .Bold, color: INK_PRIMARY })
                                     }
                                 }
-                                v.col("mt_pill", native.Style { background: BG_PURE, border_width: 1.0, border_color: LINE_HAIR, radius: 0.0, padding_x: 5.0, padding_y: 1.5 }) { v =>
-                                    v.text("mt", media_label(mt), native.Style { font_size: 10.0, weight: .Bold, color: INK_TERTIARY })
-                                }
+                                v.text("mt", media_label(mt), native.Style { font_size: 11.5, weight: .Bold, color: INK_TERTIARY })
                             }
                         }
-                        v.row("meta_row", native.Style { gap: 10.0, align: .Center }) { v =>
+                        v.row("meta_row", native.Style { gap: 12.0, align: .Center }) { v =>
                             if yr.len() > 0 {
                                 v.text("yr", yr, T_MONO_SUB)
                             }
                             if item.vote_average > 0.0 {
-                                v.row("sc_wrap", native.Style { gap: 5.0, align: .Center }) { v =>
-                                    v.col("sc_sq", native.Style { width: 5.0, height: 5.0, radius: 0.0, background: BLOOD_RED }) { v => }
-                                    v.text("sc", score_str, T_MONO_SUB)
-                                }
+                                v.text("sc", "TMDB $score_str", native.Style { font_size: 12.5, weight: .Bold, color: INK_PRIMARY, tabular: true })
                             }
                         }
                         if item.overview.len() > 0 {
-                            v.lines("ov", item.overview, 3, native.Style { font_size: 12.5, line_height: 19.0, color: INK_SECONDARY })
+                            v.lines("ov", item.overview, 3, native.Style { font_size: 13.0, line_height: 20.0, weight: .Medium, color: INK_SECONDARY })
                         }
                     }
                 }
             }
         }
     }
-    if search_max_y > 40.0 {
-        draw_scrubber(mut v, s.sub_scrub_active, s.sub_scrub_ratio, search_view_h, bottom, search_max_y, scrub_pct_label(s.sub_scrub_ratio), false, "root/sub_layer/search_body/search_scroll")
+    let (s_vh, s_max_y, s_ratio) = resolve_scroll_metrics(v, "root/sub_layer/search_body/search_scroll", search_view_h, search_max_y, s.sub_scrub_active, s.sub_scrub_ratio)
+    if s_max_y > 24.0 {
+        draw_scrubber(mut v, s.sub_scrub_active, s_ratio, s_vh, bottom, s_max_y, scrub_pct_label(s_ratio), false, "root/sub_layer/search_body/search_scroll")
     }
     }
 }
 
-// 3. EDITOR SCREEN (Raw Monolith Entry Form)
+// 3. EDITOR SCREEN (Frameless Micro-Rounded Entry Form)
 priv fn draw_editor(s: State, mut v: native.View<Msg>) {
-    let top = v.env.top + 6.0
-    let bottom = v.env.bottom + 32.0
+    let top = v.env.top + 8.0
+    let bottom = v.env.bottom + 34.0
     let screen_h = if v.env.height > 400.0 { v.env.height } else { 840.0 }
     let fs = font_scale_clamped(v.env)
     let m = s.draft.movie
@@ -2778,10 +2715,11 @@ priv fn draw_editor(s: State, mut v: native.View<Msg>) {
     }
 
     v.col("ed_top", native.Style { padding_top: top, background: BG_PURE }) { v =>
-        v.row("e_bar", native.Style { height: 44.0, align: .Center, border_bottom: 1.0, border_color: LINE_HAIR }) { v =>
+        v.row("e_bar", native.Style { height: 46.0, padding_x: 12.0, align: .Center, gap: 6.0 }) { v =>
             draw_back_icon(mut v, .BackFromEditor)
-            v.text("e_title", mode_title, native.Style { flex: 1.0, padding_left: 14.0, ..T_H2 })
+            v.text("e_title", mode_title, native.Style { flex: 1.0, ..T_H2 })
         }
+        draw_inset_rule(mut v, "e_rule")
     }
 
     let ed_view_h = if screen_h - top - 56.0 > 200.0 { screen_h - top - 56.0 } else { 200.0 }
@@ -2789,48 +2727,33 @@ priv fn draw_editor(s: State, mut v: native.View<Msg>) {
     let ed_max_y = if ed_content_h > ed_view_h { ed_content_h - ed_view_h } else { 0.0 }
 
     v.col("ed_body", native.Style { flex: 1.0, background: BG_PURE }) { v =>
-    v.scroll_with("ed_scroll", native.Style { flex: 1.0, padding_x: 16.0, padding_top: 16.0, padding_bottom: bottom, gap: 18.0 }, native.ScrollOptions { bars: false }) { v =>
-        // Movie Snapshot Architectural Box (1px hairline border, 0px corners)
-        v.row("snap", native.Style {
-            background: BG_WELL
-            radius: 0.0
-            padding: 12.0
-            gap: 14.0
-            align: .Center
-            border_width: 1.0
-            border_color: LINE_HAIR
-        }) { v =>
+    v.scroll_with("ed_scroll", native.Style { flex: 1.0, padding_x: 20.0, padding_top: 18.0, padding_bottom: bottom, gap: 22.0 }, native.ScrollOptions { bars: false }) { v =>
+        // Frameless Movie Snapshot Header
+        v.row("snap", native.Style { gap: 16.0, align: .Center }) { v =>
             if uri.len() > 0 {
                 v.col("pwrap", native.Style {
                     width: 64.0
                     height: 96.0
-                    radius: 0.0
-                    background: BG_PANEL
-                    border_width: 1.0
-                    border_color: LINE_HAIR
+                    radius: R_POSTER
+                    background: BG_WELL
                     overflow: .Hidden
                 }) { v =>
                     v.image("p", uri, .Cover, native.Style { width: 64.0, height: 96.0 })
                 }
             }
-            v.col("sm", native.Style { flex: 1.0, gap: 5.0, justify: .Center }) { v =>
-                v.row("tr", native.Style { gap: 8.0, align: .Center }) { v =>
-                    v.lines("t", m.title, 2, native.Style { flex: 1.0, ..T_H2 })
-                    v.col("mt_pill", native.Style { background: BG_PURE, border_width: 1.0, border_color: LINE_HAIR, radius: 0.0, padding_x: 6.0, padding_y: 2.0 }) { v =>
-                        v.text("mt", media_label(m.media_type), native.Style { font_size: 10.5, weight: .Bold, color: INK_TERTIARY })
-                    }
-                }
+            v.col("sm", native.Style { flex: 1.0, gap: 6.0, justify: .Center }) { v =>
+                v.lines("t", m.title, 2, T_H2)
                 if m.original_title.len() > 0 && m.original_title != m.title {
                     v.lines("ot", m.original_title, 1, T_SUB)
                 }
                 let rt_txt = if m.media_type == "tv" && m.seasons > 0 {
-                    " / ${m.seasons}季 ${m.episodes}集"
+                    " · ${m.seasons}季 ${m.episodes}集"
                 } else if m.runtime > 0 {
-                    " / ${m.runtime}分钟"
+                    " · ${m.runtime}分钟"
                 } else {
                     ""
                 }
-                let dir_txt = if m.director.len() > 0 { " / ${m.director}" } else { "" }
+                let dir_txt = if m.director.len() > 0 { " · ${m.director}" } else { "" }
                 v.lines("meta", "${m.year}$rt_txt$dir_txt", 1, T_SUB)
                 if m.genres.len() > 0 {
                     v.lines("gen", join_tags(m.genres), 1, T_MICRO)
@@ -2840,9 +2763,9 @@ priv fn draw_editor(s: State, mut v: native.View<Msg>) {
 
         // Optional Season / Arc Label for TV Series
         if m.media_type == "tv" {
-            v.col("sec_season", S_SECTION) { v =>
-                draw_section_tag(mut v, "l_season", "季 / 篇名（可选）")
-                v.strip("season_chips", native.Style { gap: 6.0 }, native.ScrollOptions { bars: false }) { v =>
+            v.col("sec_season", native.Style { padding_top: 18.0, border_top: 1.0, border_color: LINE_HAIR, gap: 12.0 }) { v =>
+                v.text("l_season", "季 / 篇名（可选）", T_LABEL)
+                v.strip("season_chips", native.Style { gap: 7.0 }, native.ScrollOptions { bars: false }) { v =>
                     let max_s: u64 = if m.seasons > 0 && m.seasons < 12 { m.seasons.to_u64() } else { 6 }
                     for i in 1..(max_s + 1) {
                         let lbl = "第 $i 季"
@@ -2854,18 +2777,10 @@ priv fn draw_editor(s: State, mut v: native.View<Msg>) {
             }
         }
 
-        // Date Mode Selector (0px square 1px-grid dual toggle)
-        v.col("sec_date", S_SECTION) { v =>
-            draw_section_tag(mut v, "l_date", "观影日期")
-            v.row("mode_row", native.Style {
-                background: BG_PURE
-                radius: 0.0
-                border_width: 1.0
-                border_color: LINE_HAIR
-            }) { v =>
-                draw_seg_item(mut v, "m_known", "具体日期", "", !s.draft.date_unknown, false, true, .SetDateUnknown(false))
-                draw_seg_item(mut v, "m_unknown", "未知日期", "", s.draft.date_unknown, false, false, .SetDateUnknown(true))
-            }
+        // Date Mode Selector (micro-rounded dual toggle)
+        v.col("sec_date", native.Style { padding_top: 18.0, border_top: 1.0, border_color: LINE_HAIR, gap: 12.0 }) { v =>
+            v.text("l_date", "观影日期", T_LABEL)
+            draw_dual_toggle(mut v, "mode_row", "m_known", "具体日期", "m_unknown", "未知日期", s.draft.date_unknown, .SetDateUnknown(false), .SetDateUnknown(true))
 
             if s.draft.date_unknown {
                 v.text("unk_hint", "忘记具体哪天看的就选这一项，会归档在时间轴末尾。", T_SUB)
@@ -2884,39 +2799,38 @@ priv fn draw_editor(s: State, mut v: native.View<Msg>) {
                 if m.tmdb_missing {
                     v.col("rm_warn_card", native.Style {
                         background: BLOOD_RED_DARK
-                        border_width: 1.0
-                        border_color: BLOOD_RED
-                        radius: 0.0
-                        padding: 12.0
+                        radius: R_CTRL
+                        padding: 13.0
                     }) { v =>
-                        v.text("rm_warn", "原 TMDB 条目已失效，重新匹配可同步最新口碑且保留观影记录", native.Style { font_size: 12.0, line_height: 18.0, color: BLOOD_RED_INK, text_align: .Center })
+                        v.text("rm_warn", "原 TMDB 条目已失效，重新匹配可同步最新口碑且保留观影记录", native.Style { font_size: 12.5, line_height: 19.0, weight: .Semibold, color: BLOOD_RED_INK, text_align: .Center })
                     }
                 }
                 v.button("btn_rematch", "重新匹配 TMDB 资料", .StartRematch(m.media_type.clone(), m.tmdb_id), S_BTN_OUTLINE)
             }
         }
     }
-    if ed_max_y > 40.0 {
-        draw_scrubber(mut v, s.sub_scrub_active, s.sub_scrub_ratio, ed_view_h, bottom, ed_max_y, scrub_pct_label(s.sub_scrub_ratio), false, "root/sub_layer/ed_body/ed_scroll")
+    let (e_vh, e_max_y, e_ratio) = resolve_scroll_metrics(v, "root/sub_layer/ed_body/ed_scroll", ed_view_h, ed_max_y, s.sub_scrub_active, s.sub_scrub_ratio)
+    if e_max_y > 24.0 {
+        draw_scrubber(mut v, s.sub_scrub_active, e_ratio, e_vh, bottom, e_max_y, scrub_pct_label(e_ratio), false, "root/sub_layer/ed_body/ed_scroll")
     }
     }
 }
 
-// 4. DETAIL SCREEN (Architectural Film Dossier — 0px Poster + 1px Spec Ledger + Bottom Concrete Action Dock)
+// 4. DETAIL SCREEN (Frameless Black Concrete — Zero Boxes, Zero Duplicate Data, Single Crimson CTA)
 priv fn draw_detail(s: State, mt: str, tmdb_id: i64, mut v: native.View<Msg>) {
-    let top = v.env.top + 6.0
+    let top = v.env.top + 8.0
     let safe_bottom = v.env.bottom
-    let scroll_pad_bottom: f32 = 28.0
+    let scroll_pad_bottom: f32 = safe_bottom + 36.0
     let screen_h = if v.env.height > 400.0 { v.env.height } else { 840.0 }
     let fs = font_scale_clamped(v.env)
-    let add_label = if mt == "tv" { "+ 记一季" } else { "+ 再刷" }
+    let cta_label = if mt == "tv" { "记下一季" } else { "再刷一次" }
 
     match find_movie_idx(s.movies, mt, tmdb_id) {
         .None => {
             v.col("det_top", native.Style { padding_top: top, background: BG_PURE }) { v =>
-                v.row("d_bar", native.Style { height: 44.0, align: .Center, border_bottom: 1.0, border_color: LINE_HAIR }) { v =>
+                v.row("d_bar", native.Style { height: 46.0, padding_x: 12.0, align: .Center, gap: 6.0 }) { v =>
                     draw_back_icon(mut v, .BackFromDetail)
-                    v.text("d_title", "档案", native.Style { flex: 1.0, padding_left: 14.0, ..T_H2 })
+                    v.text("d_title", "详情", T_H2)
                 }
             }
             v.col("not_found", native.Style { flex: 1.0, justify: .Center, align: .Center }) { v =>
@@ -2927,47 +2841,49 @@ priv fn draw_detail(s: State, mt: str, tmdb_id: i64, mut v: native.View<Msg>) {
             let m = s.movies[idx]
             let uri = poster_display_uri(m)
             let date_is_num = !m.date_unknown && m.watched_date.trim().len() > 0
-            let wdate = if date_is_num { m.watched_date.clone() } else { "----.--.--" }
+            let wdate = if date_is_num { m.watched_date.clone() } else { "未知日期" }
             let score_str = format_rating_1dp(m.tmdb_rating)
-            let dock_h: f32 = 52.0 + safe_bottom
-            let det_view_h = if screen_h - top - 52.0 - dock_h > 200.0 { screen_h - top - 52.0 - dock_h } else { 200.0 }
-            let ov_h: f32 = if m.overview.len() > 0 { 88.0 + (m.overview.len().to_f32() / 42.0) * 24.0 * fs } else { 0.0 }
-            let log_cnt: u64 = if m.logs.len() > 0 { m.logs.len() } else { 1 }
-            let det_content_h = 220.0 + 220.0 + ov_h + 90.0 + log_cnt.to_f32() * 48.0 * fs + 86.0 + scroll_pad_bottom
+            let total_log_cnt: u64 = if m.logs.len() > 0 { m.logs.len() } else { 1 }
+            let count_note = if m.media_type == "tv" { "已记 $total_log_cnt 条" } else { "已看 $total_log_cnt 次" }
+
+            let det_view_h = if screen_h - top - 52.0 > 200.0 { screen_h - top - 52.0 } else { 200.0 }
+            let ov_h: f32 = if m.overview.len() > 0 { 64.0 + (m.overview.len().to_f32() / 38.0) * 24.5 * fs } else { 0.0 }
+            let det_content_h = 195.0 + 70.0 + ov_h + 76.0 + total_log_cnt.to_f32() * 52.0 * fs + 72.0 + scroll_pad_bottom
             let det_max_y = if det_content_h > det_view_h { det_content_h - det_view_h } else { 0.0 }
 
-            // Crisp Solid Header Bar (no glass, no backdrop overlay)
+            // Clean Frameless Header Bar (Back left, quiet Edit right, NO divider lines)
             v.col("det_top", native.Style { padding_top: top, background: BG_PURE }) { v =>
-                v.row("d_bar", native.Style { height: 44.0, align: .Center, border_bottom: 1.0, border_color: LINE_HAIR }) { v =>
+                v.row("d_bar", native.Style { height: 46.0, padding_x: 12.0, justify: .Between, align: .Center }) { v =>
                     draw_back_icon(mut v, .BackFromDetail)
-                    v.row("d_head_meta", native.Style { flex: 1.0, padding_x: 14.0, justify: .Between, align: .Center }) { v =>
-                        v.text("d_title", media_label(m.media_type), T_H2)
-                        if m.year.len() > 0 {
-                            v.text("d_yr", m.year, T_MONO_SUB)
-                        }
+                    v.col("edit", native.Style {
+                        padding_x: 10.0
+                        padding_y: 8.0
+                        radius: R_CTRL
+                        press_opacity: 0.60
+                    }) { v =>
+                        v.on_press(.StartEditMovie(mt.clone(), tmdb_id))
+                        v.text("lbl", "改记录", native.Style { font_size: 14.0, weight: .Bold, color: INK_SECONDARY })
                     }
                 }
             }
 
             v.col("det_body", native.Style { flex: 1.0, background: BG_PURE }) { v =>
-            v.scroll_with("det_scroll", native.Style { flex: 1.0, padding_x: 16.0, padding_top: 16.0, padding_bottom: scroll_pad_bottom, gap: 18.0 }, native.ScrollOptions { bars: false }) { v =>
+            v.scroll_with("det_scroll", native.Style { flex: 1.0, padding_x: 20.0, padding_top: 10.0, padding_bottom: scroll_pad_bottom, gap: 24.0 }, native.ScrollOptions { bars: false }) { v =>
                 if s.notice.len() > 0 {
                     draw_notice_bar(s, mut v)
                 }
 
-                // Dossier Header: Crisp 0px Poster Left + Title & Technical Spec Chips Right
+                // Hero: 4px Micro-Rounded Poster + Single-Occurrence Metadata (Zero Duplicate Info, Zero Boxes)
                 v.row("hero", native.Style { gap: 16.0, align: .Start }) { v =>
                     v.col("poster_frame", native.Style {
-                        width: 118.0
-                        height: 177.0
-                        radius: 0.0
-                        background: BG_PANEL
-                        border_width: 1.0
-                        border_color: LINE_HAIR
+                        width: 114.0
+                        height: 171.0
+                        radius: R_POSTER
+                        background: BG_WELL
                         overflow: .Hidden
                     }) { v =>
                         if uri.len() > 0 {
-                            v.image("poster", uri, .Cover, native.Style { width: 118.0, height: 177.0 })
+                            v.image("poster", uri, .Cover, native.Style { width: 114.0, height: 171.0 })
                         } else {
                             v.col("np", native.Style { flex: 1.0, justify: .Center, align: .Center }) { v =>
                                 v.text("nt", "无海报", T_SUB)
@@ -2975,249 +2891,241 @@ priv fn draw_detail(s: State, mt: str, tmdb_id: i64, mut v: native.View<Msg>) {
                         }
                     }
 
-                    v.col("h_info", native.Style { flex: 1.0, gap: 8.0 }) { v =>
-                        v.text("title", m.title, native.Style { font_size: 21.0, line_height: 27.0, weight: .Bold, color: INK_PRIMARY, letter_spacing: -0.3 })
+                    v.col("h_info", native.Style { flex: 1.0, gap: 8.0, padding_top: 2.0 }) { v =>
+                        v.text("title", m.title, native.Style { font_size: 21.5, line_height: 28.0, weight: .Heavy, color: INK_PRIMARY, letter_spacing: -0.3 })
                         if m.original_title.len() > 0 && m.original_title != m.title {
-                            v.text("orig", m.original_title, native.Style { font_size: 12.5, line_height: 18.0, color: INK_SECONDARY })
+                            v.lines("orig", m.original_title, 2, native.Style { font_size: 13.0, line_height: 18.5, weight: .Semibold, color: INK_TERTIARY })
                         }
 
-                        // Square Architectural Fact Badges
-                        v.row("meta_pills", native.Style { gap: 6.0, align: .Center, wrap: true, padding_top: 4.0 }) { v =>
-                            let rt_txt = if m.media_type == "tv" && m.seasons > 0 {
-                                "${m.seasons}季 ${m.episodes}集"
-                            } else if m.runtime > 0 {
-                                "${m.runtime}分钟"
-                            } else {
-                                ""
-                            }
-                            if rt_txt.len() > 0 {
-                                v.col("mp_rt", native.Style { background: BG_WELL, border_width: 1.0, border_color: LINE_HAIR, radius: 0.0, padding_x: 8.0, padding_y: 3.5 }) { v =>
-                                    v.text("t", rt_txt, native.Style { font_size: 11.5, weight: .Bold, color: INK_SECONDARY })
+                        // Compact fact line: Year · Runtime/Seasons · Genres
+                        let rt_txt = if m.media_type == "tv" && m.seasons > 0 {
+                            "${m.seasons}季 ${m.episodes}集"
+                        } else if m.runtime > 0 {
+                            "${m.runtime} 分钟"
+                        } else {
+                            ""
+                        }
+                        let gen_txt = if m.genres.len() > 0 { join_tags(m.genres) } else { "" }
+                        let fact_1 = if m.year.len() > 0 && rt_txt.len() > 0 {
+                            "${m.year} · $rt_txt"
+                        } else if m.year.len() > 0 {
+                            m.year.clone()
+                        } else {
+                            rt_txt.clone()
+                        }
+                        let fact_line = if fact_1.len() > 0 && gen_txt.len() > 0 {
+                            "$fact_1 · $gen_txt"
+                        } else if fact_1.len() > 0 {
+                            fact_1
+                        } else {
+                            gen_txt
+                        }
+                        if fact_line.len() > 0 {
+                            v.lines("meta_fact", fact_line, 2, native.Style { font_size: 13.5, line_height: 20.5, weight: .Semibold, color: INK_SECONDARY, tabular: true })
+                        }
+
+                        // Director & TMDB score line
+                        if m.director.len() > 0 || m.tmdb_rating > 0.0 {
+                            let role = if m.media_type == "tv" { "主创" } else { "导演" }
+                            v.row("meta_dir_sc", native.Style { gap: 14.0, align: .Baseline, wrap: true }) { v =>
+                                if m.director.len() > 0 {
+                                    v.lines("dir_val", "$role ${m.director}", 1, native.Style { font_size: 13.0, weight: .Semibold, color: INK_SECONDARY })
                                 }
-                            }
-                            if m.tmdb_rating > 0.0 {
-                                v.row("mp_sc", native.Style { background: BG_WELL, border_width: 1.0, border_color: LINE_HAIR, radius: 0.0, padding_x: 8.0, padding_y: 3.5, gap: 5.0, align: .Center }) { v =>
-                                    v.col("sc_sq", native.Style { width: 5.0, height: 5.0, radius: 0.0, background: BLOOD_RED }) { v => }
-                                    v.text("t", "TMDB $score_str", native.Style { font_size: 11.5, weight: .Bold, color: INK_PRIMARY, font: .Mono, tabular: true })
-                                }
-                            }
-                        }
-
-                        // Compact Seen Stamp Box right inside Hero
-                        let total_log_cnt: u64 = if m.logs.len() > 0 { m.logs.len() } else { 1 }
-                        let stamp_unit = if m.media_type == "tv" { "条记录" } else { "次观看" }
-                        v.col("seen_stamp", native.Style {
-                            margin_top: 4.0
-                            padding_top: 10.0
-                            border_top: 1.0
-                            border_color: LINE_HAIR
-                            gap: 5.0
-                        }) { v =>
-                            v.row("sr1", native.Style { gap: 7.0, align: .Center }) { v =>
-                                v.col("wsq", native.Style { width: 6.0, height: 6.0, radius: 0.0, background: BLOOD_RED }) { v => }
-                                v.text("wlbl", "最近看过", T_MICRO)
-                            }
-                            v.row("sr2", native.Style { gap: 8.0, align: .Center }) { v =>
-                                v.text("watched", wdate, native.Style {
-                                    font_size: 14.0
-                                    weight: .Bold
-                                    color: if date_is_num { INK_PRIMARY } else { INK_TERTIARY }
-                                    font: .Mono
-                                    tabular: true
-                                })
-                                v.col("cnt_box", native.Style {
-                                    background: if total_log_cnt > 1 { BLOOD_RED } else { BG_PANEL }
-                                    radius: 0.0
-                                    padding_x: 6.0
-                                    padding_y: 2.0
-                                }) { v =>
-                                    v.text("cnt", "$total_log_cnt $stamp_unit", native.Style { font_size: 10.5, weight: .Bold, color: if total_log_cnt > 1 { INK_PRIMARY } else { INK_SECONDARY } })
-                                }
-                            }
-                        }
-                    }
-                }
-
-                // 1px Solid Architectural Spec Grid Table (Hammer-style disciplined alignment)
-                v.col("spec_table", S_FRAME) { v =>
-                    if m.director.len() > 0 {
-                        let role = if m.media_type == "tv" { "主创" } else { "导演" }
-                        v.row("sp_dir", native.Style { padding_x: 14.0, padding_y: 11.0, justify: .Between, align: .Baseline, gap: 14.0, border_bottom: 1.0, border_color: LINE_HAIR }) { v =>
-                            v.text("k", role, T_LABEL)
-                            v.text("val", m.director, native.Style { flex: 1.0, font_size: 13.5, weight: .Bold, color: INK_PRIMARY, text_align: .Right })
-                        }
-                    }
-                    if m.genres.len() > 0 {
-                        v.row("sp_gen", native.Style { padding_x: 14.0, padding_y: 11.0, justify: .Between, align: .Baseline, gap: 14.0, border_bottom: 1.0, border_color: LINE_HAIR }) { v =>
-                            v.text("k", "类型", T_LABEL)
-                            v.text("val", join_tags(m.genres), native.Style { flex: 1.0, font_size: 13.0, weight: .Medium, color: INK_SECONDARY, text_align: .Right })
-                        }
-                    }
-                    if m.release_date.len() > 0 {
-                        v.row("sp_rel", native.Style { padding_x: 14.0, padding_y: 11.0, justify: .Between, align: .Baseline, gap: 14.0, border_bottom: 1.0, border_color: LINE_HAIR }) { v =>
-                            v.text("k", if m.media_type == "tv" { "首播" } else { "上映" }, T_LABEL)
-                            v.text("val", m.release_date, T_MONO_SUB)
-                        }
-                    }
-                    v.row("sp_tmdb", native.Style { padding_x: 14.0, padding_y: 11.0, justify: .Between, align: .Baseline, gap: 14.0 }) { v =>
-                        v.text("k", "TMDB 评分", T_LABEL)
-                        v.text("tmdb_r", score_str, T_MONO)
-                    }
-                }
-
-                // Synopsis Section
-                if m.overview.len() > 0 {
-                    v.col("ov_card", S_SECTION) { v =>
-                        draw_section_tag(mut v, "ov_h", "简介")
-                        v.text("ov_b", m.overview, T_BODY)
-                    }
-                }
-
-                // Watch Logs Ledger Section
-                v.col("logs_card", S_SECTION) { v =>
-                    let log_unit = if m.media_type == "tv" { "条" } else { "次" }
-                    v.row("l_head", native.Style { justify: .Between, align: .Center }) { v =>
-                        draw_section_tag(mut v, "l_title", "观影记录")
-                        v.text("l_cnt", "${m.logs.len()} $log_unit", T_MONO_MICRO)
-                    }
-                    if m.logs.len() == 0 {
-                        v.text("l_empty", "$wdate", T_MONO_SUB)
-                    } else {
-                        v.col("l_list", S_FRAME) { v =>
-                            for i in 0..m.logs.len() {
-                                let log = m.logs[m.logs.len() - 1 - i]
-                                let ld_num = !log.date_unknown && log.watched_date.trim().len() > 0
-                                let ld = if ld_num { log.watched_date.clone() } else { "----.--.--" }
-                                let seq_num = m.logs.len() - i
-                                let seq_str = if seq_num < 10 { "0$seq_num" } else { "$seq_num" }
-                                v.row("log_${log.id}_$i", native.Style {
-                                    padding_x: 14.0
-                                    padding_y: 11.0
-                                    justify: .Between
-                                    align: .Center
-                                    gap: 10.0
-                                    border_bottom: if i + 1 < m.logs.len() { 1.0 } else { 0.0 }
-                                    border_color: LINE_HAIR
-                                }) { v =>
-                                    v.row("l_left", native.Style { gap: 11.0, align: .Center, flex: 1.0 }) { v =>
-                                        v.col("tlsq", native.Style {
-                                            width: 6.0
-                                            height: 6.0
-                                            radius: 0.0
-                                            background: if i == 0 { BLOOD_RED } else { INK_MUTED }
-                                        }) { v => }
-                                        v.text("seq", "#$seq_str", T_MONO_MICRO)
-                                        v.text("ld", ld, native.Style {
-                                            font_size: 13.5
-                                            weight: .Bold
-                                            color: if ld_num { INK_PRIMARY } else { INK_TERTIARY }
-                                            font: .Mono
-                                            tabular: true
-                                        })
-                                    }
-                                    if log.season_label.len() > 0 {
-                                        v.col("ls_pill", native.Style {
-                                            background: BG_WELL
-                                            border_width: 1.0
-                                            border_color: LINE_STRONG
-                                            radius: 0.0
-                                            padding_x: 8.0
-                                            padding_y: 2.5
-                                        }) { v =>
-                                            v.text("ls", log.season_label, native.Style { color: INK_PRIMARY, font_size: 11.5, weight: .Bold })
-                                        }
+                                if m.tmdb_rating > 0.0 {
+                                    v.row("sc_pair", native.Style { gap: 4.0, align: .Baseline }) { v =>
+                                        v.text("sc_k", "TMDB", native.Style { font_size: 12.0, weight: .Semibold, color: INK_TERTIARY })
+                                        v.text("sc_v", score_str, native.Style { font_size: 13.5, weight: .Heavy, color: INK_PRIMARY, tabular: true })
                                     }
                                 }
                             }
                         }
+
+                        if m.release_date.len() > 0 {
+                            let rel_lbl = if m.media_type == "tv" { "首播" } else { "上映" }
+                            v.text("rel_quiet", "${m.release_date} $rel_lbl", native.Style { font_size: 12.0, weight: .Semibold, color: INK_TERTIARY, tabular: true, margin_top: 2.0 })
+                        }
                     }
                 }
 
-                v.col("del_wrap", native.Style { padding_top: 4.0 }) { v =>
-                    v.button("btn_del", "从片库删除", .RequestDeleteMovie(mt.clone(), tmdb_id), S_BTN_DANGER)
-                }
-            }
-            if det_max_y > 40.0 {
-                draw_scrubber(mut v, s.sub_scrub_active, s.sub_scrub_ratio, det_view_h, scroll_pad_bottom, det_max_y, scrub_pct_label(s.sub_scrub_ratio), false, "root/sub_layer/det_body/det_scroll")
-            }
-            }
-
-            // Bottom Fixed Dual-Cell Concrete Action Dock (Edit | + Rewatch / Season)
-            v.row("det_dock", native.Style {
-                background: BG_PURE
-                border_top: 1.0
-                border_color: LINE_HAIR
-                padding_bottom: safe_bottom
-            }) { v =>
-                v.col("edit", native.Style {
-                    flex: 1.0
-                    height: 50.0
-                    radius: 0.0
-                    background: BG_PURE
-                    border_right: 1.0
-                    border_color: LINE_HAIR
-                    align: .Center
-                    justify: .Center
-                    press_background: BG_ACTIVE
-                }) { v =>
-                    v.on_press(.StartEditMovie(mt.clone(), tmdb_id))
-                    v.text("lbl", "改记录", native.Style { font_size: 14.0, weight: .Bold, color: INK_PRIMARY })
-                }
-                v.col("rewatch", native.Style {
-                    flex: 1.0
-                    height: 50.0
-                    radius: 0.0
+                // Single Sharp Crimson Primary Action Bar (5px micro-radius, echoes Just Manga clarity)
+                v.row("rewatch", native.Style {
+                    height: 48.0
+                    padding_x: 18.0
+                    radius: R_CTRL
                     background: BLOOD_RED
+                    justify: .Between
                     align: .Center
-                    justify: .Center
-                    press_opacity: 0.80
+                    press_opacity: 0.82
                 }) { v =>
                     v.on_press(.StartRewatchMovie(mt.clone(), tmdb_id))
-                    v.text("lbl", add_label, native.Style { font_size: 14.0, weight: .Bold, color: INK_PRIMARY })
+                    v.text("cta_main", cta_label, native.Style { font_size: 15.0, weight: .Bold, color: INK_PRIMARY })
+                    v.row("cta_right", native.Style { gap: 8.0, align: .Center }) { v =>
+                        v.text("cta_sub", count_note, native.Style { font_size: 12.5, weight: .Semibold, color: INK_PRIMARY.fade(0.86), tabular: true })
+                        draw_icon_arrow_right(mut v, "cta_arr", INK_PRIMARY)
+                    }
                 }
+
+                // Synopsis: Editorial 2px vertical bar + bold-comfort body copy (zero boxes, zero red squares)
+                if m.overview.len() > 0 {
+                    v.row("ov_card", native.Style { gap: 12.0, align: .Stretch }) { v =>
+                        v.col("ov_rule", native.Style { width: 2.0, radius: 1.0, background: LINE_STRONG }) { v => }
+                        v.text("ov_b", m.overview, native.Style { flex: 1.0, ..T_BODY })
+                    }
+                }
+
+                // Watch Logs Index (Book-index frameless rows, hairline bottom rule only)
+                v.col("logs_card", native.Style { gap: 0.0 }) { v =>
+                    let log_unit = if m.media_type == "tv" { "条" } else { "次" }
+                    v.row("l_head", native.Style {
+                        justify: .Between
+                        align: .Baseline
+                        padding_bottom: 10.0
+                        border_bottom: 1.0
+                        border_color: LINE_HAIR
+                    }) { v =>
+                        v.text("l_title", "观影记录", T_LABEL)
+                        v.text("l_cnt", "${total_log_cnt} $log_unit", T_MONO_MICRO)
+                    }
+                    if m.logs.len() == 0 {
+                        v.row("l_empty_row", native.Style { padding_y: 14.0, gap: 14.0, align: .Baseline, border_bottom: 1.0, border_color: LINE_HAIR }) { v =>
+                            v.text("seq", "01", T_MONO_MICRO)
+                            v.text("l_empty", wdate, T_MONO)
+                        }
+                    } else {
+                        for i in 0..m.logs.len() {
+                            let log = m.logs[m.logs.len() - 1 - i]
+                            let ld_num = !log.date_unknown && log.watched_date.trim().len() > 0
+                            let ld = if ld_num { log.watched_date.clone() } else { "未知日期" }
+                            let seq_num = m.logs.len() - i
+                            let seq_str = if seq_num < 10 { "0$seq_num" } else { "$seq_num" }
+                            v.row("log_${log.id}_$i", native.Style {
+                                padding_y: 14.0
+                                justify: .Between
+                                align: .Center
+                                gap: 10.0
+                                border_bottom: 1.0
+                                border_color: LINE_HAIR
+                            }) { v =>
+                                v.row("l_left", native.Style { gap: 14.0, align: .Baseline, flex: 1.0 }) { v =>
+                                    v.text("seq", seq_str, native.Style { width: 24.0, font_size: 12.5, weight: .Bold, color: INK_TERTIARY, tabular: true })
+                                    v.text("ld", ld, native.Style {
+                                        font_size: 14.5
+                                        weight: .Bold
+                                        color: if ld_num { INK_PRIMARY } else { INK_TERTIARY }
+                                        tabular: true
+                                    })
+                                }
+                                if log.season_label.len() > 0 {
+                                    v.col("ls_pill", native.Style {
+                                        background: BG_WELL
+                                        radius: R_INNER
+                                        padding_x: 9.0
+                                        padding_y: 3.0
+                                    }) { v =>
+                                        v.text("ls", log.season_label, native.Style { color: INK_PRIMARY, font_size: 12.0, weight: .Bold })
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+
+                // Quiet Destructive Text Action (zero heavy dark-red box, generous bottom air)
+                v.col("del_wrap", native.Style { padding_top: 12.0, align: .Center }) { v =>
+                    v.col("btn_del", native.Style {
+                        padding_x: 20.0
+                        padding_y: 11.0
+                        radius: R_CTRL
+                        press_opacity: 0.55
+                    }) { v =>
+                        v.on_press(.RequestDeleteMovie(mt.clone(), tmdb_id))
+                        v.text("lbl", "从片库删除", native.Style { font_size: 13.5, weight: .Bold, color: BLOOD_RED_INK })
+                    }
+                }
+            }
+            let (d_vh, d_max_y, d_ratio) = resolve_scroll_metrics(v, "root/sub_layer/det_body/det_scroll", det_view_h, det_max_y, s.sub_scrub_active, s.sub_scrub_ratio)
+            if d_max_y > 24.0 {
+                draw_scrubber(mut v, s.sub_scrub_active, d_ratio, d_vh, scroll_pad_bottom, d_max_y, scrub_pct_label(d_ratio), false, "root/sub_layer/det_body/det_scroll")
+            }
             }
         }
     }
 }
 
-// 5. REPORT SCREEN (Black Concrete Cinema Dossier — 1px Grid Matrix + Square Blood-Red Bars + 0px Poster Grid)
+priv fn report_scope_index(scope: str) -> f32 {
+    if scope == "month" { 0.0 } else if scope == "year" { 1.0 } else { 2.0 }
+}
+
+// 5. REPORT SCREEN (Frameless Concrete Typography + Spring Micro-Radius Scope Rail + 4px Poster Grid)
 priv fn draw_report(s: State, mut v: native.View<Msg>) {
-    let top = v.env.top + 6.0
+    let top = v.env.top + 8.0
     let bottom = v.env.bottom + 36.0
+    let screen_w = if v.env.width > 200.0 { v.env.width } else { 390.0 }
+    let screen_h = if v.env.height > 400.0 { v.env.height } else { 840.0 }
+    let fs = font_scale_clamped(v.env)
+    let narrow = screen_w < 365.0
     let rep = compute_report(s.movies, s.report_scope, v.clock(), current_report_picks(s))
 
+    // Spring-driven micro-rounded 3-segment rail (5px outer / 3px inner crimson thumb)
+    let rail_w = if screen_w - 40.0 > 200.0 { screen_w - 40.0 } else { 320.0 }
+    let seg_w = (rail_w - 6.0) / 3.0
+    let rail_pos = v.spring("rep_scope_pos", report_scope_index(s.report_scope), MOTION_CRISP)
+    let thumb_x = rail_pos * seg_w
+
     v.col("rep_top", native.Style { padding_top: top, background: BG_PURE }) { v =>
-        v.row("r_bar", native.Style { height: 44.0, align: .Center, justify: .Between, border_bottom: 1.0, border_color: LINE_HAIR }) { v =>
-            draw_back_icon(mut v, .GoHome)
-            v.text("r_title", "观影报告", native.Style { flex: 1.0, padding_left: 14.0, ..T_H2 })
+        v.row("r_bar", native.Style { height: 46.0, padding_x: 12.0, align: .Center, justify: .Between }) { v =>
+            v.row("r_left", native.Style { align: .Center, gap: 6.0 }) { v =>
+                draw_back_icon(mut v, .GoHome)
+                v.text("r_title", "观影报告", T_H2)
+            }
             v.col("exp_top", native.Style {
-                height: 44.0
-                padding_x: 16.0
-                radius: 0.0
-                background: BLOOD_RED
-                justify: .Center
-                align: .Center
-                press_opacity: 0.80
+                padding_x: 12.0
+                padding_y: 8.0
+                radius: R_CTRL
+                press_opacity: 0.60
             }) { v =>
                 v.on_press(.StartExportReportImage)
-                v.text("lbl", if s.exporting_report { "导出中" } else { "存长图" }, native.Style { font_size: 13.0, weight: .Bold, color: INK_PRIMARY })
+                v.text("lbl", if s.exporting_report { "导出中..." } else { "存长图" }, native.Style { font_size: 14.0, weight: .Bold, color: INK_PRIMARY })
             }
         }
 
-        // 0px Architectural 3-Cell Scope Switcher
-        v.row("scope_seg", native.Style {
-            background: BG_PURE
-            border_bottom: 1.0
-            border_color: LINE_HAIR
-            align: .Center
-        }) { v =>
-            draw_seg_item(mut v, "sc_month", "本月", "", s.report_scope == "month", false, true, .SetReportScope("month"))
-            draw_seg_item(mut v, "sc_year", "本年", "", s.report_scope == "year", false, true, .SetReportScope("year"))
-            draw_seg_item(mut v, "sc_all", "全部", "", s.report_scope == "all", false, false, .SetReportScope("all"))
+        // Micro-Rounded Scope Rail (Month / Year / All)
+        v.col("scope_wrap", native.Style { padding_x: 20.0, padding_top: 4.0, padding_bottom: 10.0 }) { v =>
+            v.col("scope_seg", native.Style {
+                height: 38.0
+                padding: 3.0
+                radius: R_CTRL
+                background: BG_WELL
+            }) { v =>
+                v.col("rail_thumb", native.Style {
+                    position: .Absolute
+                    top: 3.0
+                    bottom: 3.0
+                    left: 3.0
+                    width: seg_w
+                    radius: R_INNER
+                    background: BLOOD_RED
+                    move_x: thumb_x
+                }) { v => }
+                v.row("rail_items", native.Style { flex: 1.0 }) { v =>
+                    v.col("sc_month", native.Style { flex: 1.0, justify: .Center, align: .Center, press_opacity: 0.72 }) { v =>
+                        v.on_press(.SetReportScope("month"))
+                        v.text("l", "本月", native.Style { font_size: 13.5, weight: if s.report_scope == "month" { .Bold } else { .Semibold }, color: if s.report_scope == "month" { INK_PRIMARY } else { INK_TERTIARY } })
+                    }
+                    v.col("sc_year", native.Style { flex: 1.0, justify: .Center, align: .Center, press_opacity: 0.72 }) { v =>
+                        v.on_press(.SetReportScope("year"))
+                        v.text("l", "本年", native.Style { font_size: 13.5, weight: if s.report_scope == "year" { .Bold } else { .Semibold }, color: if s.report_scope == "year" { INK_PRIMARY } else { INK_TERTIARY } })
+                    }
+                    v.col("sc_all", native.Style { flex: 1.0, justify: .Center, align: .Center, press_opacity: 0.72 }) { v =>
+                        v.on_press(.SetReportScope("all"))
+                        v.text("l", "全部", native.Style { font_size: 13.5, weight: if s.report_scope == "all" { .Bold } else { .Semibold }, color: if s.report_scope == "all" { INK_PRIMARY } else { INK_TERTIARY } })
+                    }
+                }
+            }
         }
 
         if s.notice.len() > 0 {
-            v.col("rn_wrap", native.Style { padding_x: 16.0, padding_top: 10.0 }) { v =>
+            v.col("rn_wrap", native.Style { padding_x: 20.0, padding_bottom: 6.0 }) { v =>
                 draw_notice_bar(s, mut v)
             }
         }
@@ -3231,56 +3139,51 @@ priv fn draw_report(s: State, mut v: native.View<Msg>) {
         return
     }
 
-    let screen_w = if v.env.width > 200.0 { v.env.width } else { 390.0 }
-    let screen_h = if v.env.height > 400.0 { v.env.height } else { 840.0 }
-    let fs = font_scale_clamped(v.env)
-    let narrow = screen_w < 365.0
-    // Full-width inside 16px page padding, 4px square gaps
-    let tile_w = (screen_w - 32.0 - 8.0) / 3.0
+    let tile_w = (screen_w - 40.0 - 12.0) / 3.0
     let tile_h = tile_w * 1.5
-    let rep_view_h = if screen_h - top - 96.0 > 200.0 { screen_h - top - 96.0 } else { 200.0 }
+    let rep_view_h = if screen_h - top - 150.0 > 200.0 { screen_h - top - 150.0 } else { 200.0 }
     let g_rows: u64 = if rep.top_genres.len() > 6 { 6 } else { rep.top_genres.len() }
     let d_rows: u64 = if rep.top_directors.len() > 5 { 5 } else { rep.top_directors.len() }
     let e_rows: u64 = if rep.top_decades.len() > 5 { 5 } else { rep.top_decades.len() }
     let sub_rows: u64 = if d_rows > e_rows { d_rows } else { e_rows }
     let p_rows: u64 = if rep.posters.len() > 0 { (rep.posters.len() + 2) / 3 } else { 0 }
-    let rep_content_h = 84.0 + 130.0 * fs
-        + (if g_rows > 0 { 84.0 + g_rows.to_f32() * 42.0 * fs } else { 0.0 })
-        + 86.0 + (if sub_rows > 0 { sub_rows.to_f32() } else { 1.0 }) * 32.0 * fs
-        + (if p_rows > 0 { 86.0 + p_rows.to_f32() * (tile_h + 4.0) } else { 0.0 })
-        + 60.0 + bottom
+    let rep_content_h = 10.0 + 62.0 * fs + 114.0 * fs
+        + (if g_rows > 0 { 29.0 + g_rows.to_f32() * 44.0 * fs } else { 0.0 })
+        + 48.0 + (if sub_rows > 0 { sub_rows.to_f32() } else { 1.0 }) * 34.0 * fs
+        + (if p_rows > 0 { 52.0 + p_rows.to_f32() * (tile_h + 6.0) } else { 0.0 })
+        + 120.0 + bottom
     let rep_max_y = if rep_content_h > rep_view_h { rep_content_h - rep_view_h } else { 0.0 }
 
     v.col("rep_body", native.Style { flex: 1.0, background: BG_PURE }) { v =>
-    v.scroll_with("rep_scroll", native.Style { flex: 1.0, padding_x: 16.0, padding_top: 16.0, padding_bottom: bottom, gap: 20.0 }, native.ScrollOptions { bars: false }) { v =>
-        // Period Dossier Heading
-        v.col("rep_head", native.Style { gap: 6.0 }) { v =>
-            v.text("pt", rep.period_title, native.Style { font_size: 26.0, line_height: 32.0, weight: .Bold, color: INK_PRIMARY, letter_spacing: -0.6 })
-            v.text("ps", "电影 ${rep.movie_count} 部 / 剧集 ${rep.tv_count} 部 / 累计 ${rep.total_watches} 次", T_SUB)
+    v.scroll_with("rep_scroll", native.Style { flex: 1.0, padding_x: 20.0, padding_top: 10.0, padding_bottom: bottom, gap: 24.0 }, native.ScrollOptions { bars: false }) { v =>
+        // Period Heading
+        v.col("rep_head", native.Style { gap: 5.0 }) { v =>
+            v.text("pt", rep.period_title, native.Style { font_size: 25.0, line_height: 31.0, weight: .Heavy, color: INK_PRIMARY, letter_spacing: -0.5 })
+            v.text("ps", "电影 ${rep.movie_count} · 剧集 ${rep.tv_count} · 共 ${rep.total_watches} 次记录", T_SUB)
         }
 
-        // Dual KPI Grid Table (single 1px outer frame + 1px center divider)
+        // Frameless Bold Dual KPI Pair (zero outer boxes, clean hairline bottom)
         let kpi_line_h: f32 = if narrow { 34.0 } else { 40.0 }
-        v.row("kpi_row", native.Style { align: .Stretch, ..S_FRAME }) { v =>
-            v.col("kpi_cnt", native.Style { flex: 1.0, padding: 14.0, gap: 8.0, border_right: 1.0, border_color: LINE_HAIR }) { v =>
-                v.lines("kl", "总计观看", 1, T_LABEL)
-                v.row("kv_row", native.Style { align: .Baseline, gap: 5.0 }) { v =>
-                    v.lines("kv", "${rep.total_count}", 1, native.Style { font_size: if narrow { 28.0 } else { 34.0 }, line_height: kpi_line_h, weight: .Bold, color: INK_PRIMARY, font: .Mono, tabular: true })
-                    v.text("ku", "部", native.Style { font_size: 13.0, weight: .Bold, color: INK_SECONDARY })
+        v.row("kpi_row", native.Style { gap: 20.0, padding_bottom: 20.0, border_bottom: 1.0, border_color: LINE_HAIR }) { v =>
+            v.col("kpi_cnt", native.Style { flex: 1.0, gap: 5.0 }) { v =>
+                v.lines("kl", "总计观看", 1, T_MICRO)
+                v.row("kv_row", native.Style { align: .Baseline, gap: 4.0 }) { v =>
+                    v.lines("kv", "${rep.total_count}", 1, native.Style { font_size: if narrow { 30.0 } else { 35.0 }, line_height: kpi_line_h, weight: .Heavy, color: INK_PRIMARY, tabular: true })
+                    v.text("ku", "部", native.Style { font_size: 14.0, weight: .Bold, color: INK_SECONDARY })
                 }
                 v.lines("ks", "累计 ${rep.total_watches} 次", 1, T_MICRO)
             }
-            v.col("kpi_dur", native.Style { flex: 1.0, padding: 14.0, gap: 8.0 }) { v =>
-                v.lines("dl", "累计时长", 1, T_LABEL)
-                v.lines("dv", rep.duration_main, 1, native.Style { font_size: if narrow { 20.0 } else { 24.0 }, line_height: kpi_line_h, weight: .Bold, color: INK_PRIMARY, tabular: true })
+            v.col("kpi_dur", native.Style { flex: 1.0, gap: 5.0 }) { v =>
+                v.lines("dl", "累计时长", 1, T_MICRO)
+                v.lines("dv", rep.duration_main, 1, native.Style { font_size: if narrow { 21.0 } else { 25.0 }, line_height: kpi_line_h, weight: .Heavy, color: INK_PRIMARY, tabular: true })
                 v.lines("ds", rep.duration_sub, 1, T_MICRO)
             }
         }
 
-        // Top Genres Section (0px square bars: Blood Red Top 1 + Crisp White + Concrete Grays)
+        // Top Genres Section (slim 4px micro-rounded bars, crimson Top 1, zero boxes)
         if rep.top_genres.len() > 0 {
-            v.col("gen_card", S_SECTION) { v =>
-                draw_section_tag(mut v, "gh", "类型分布")
+            v.col("gen_card", native.Style { gap: 12.0 }) { v =>
+                v.text("gh", "类型分布", T_LABEL)
                 let g_limit = if rep.top_genres.len() > 6 { 6 } else { rep.top_genres.len() }
                 let max_g = if rep.top_genres[0].count > 0 { rep.top_genres[0].count } else { 1 }
                 for i in 0..g_limit {
@@ -3289,13 +3192,13 @@ priv fn draw_report(s: State, mut v: native.View<Msg>) {
                     let bar_bg = if i == 0 { BLOOD_RED } else if i == 1 { INK_PRIMARY } else if i == 2 { INK_SECONDARY } else { INK_TERTIARY }
                     v.col("gr_$i", native.Style { gap: 6.0 }) { v =>
                         v.row("gt", native.Style { justify: .Between, align: .Baseline }) { v =>
-                            v.lines("gl", b.label, 1, native.Style { flex: 1.0, font_size: 13.5, weight: if i < 2 { .Bold } else { .Medium }, color: if i < 2 { INK_PRIMARY } else { INK_SECONDARY } })
-                            v.text("gc", "${b.count}", native.Style { font_size: 12.5, weight: .Bold, color: if i == 0 { BLOOD_RED } else { INK_SECONDARY }, font: .Mono, tabular: true })
+                            v.lines("gl", b.label, 1, native.Style { flex: 1.0, font_size: 13.5, weight: if i == 0 { .Heavy } else { .Semibold }, color: if i < 2 { INK_PRIMARY } else { INK_SECONDARY } })
+                            v.text("gc", "${b.count}", native.Style { font_size: 12.5, weight: .Bold, color: if i == 0 { INK_PRIMARY } else { INK_TERTIARY }, tabular: true })
                         }
-                        v.col("track", native.Style { height: 6.0, radius: 0.0, background: BG_PANEL }) { v =>
+                        v.col("track", native.Style { height: 4.0, radius: 2.0, background: BG_PANEL }) { v =>
                             v.col("fill", native.Style {
-                                height: 6.0
-                                radius: 0.0
+                                height: 4.0
+                                radius: 2.0
                                 width_pct: pct
                                 background: bar_bg
                             }) { v => }
@@ -3305,10 +3208,10 @@ priv fn draw_report(s: State, mut v: native.View<Msg>) {
             }
         }
 
-        // Dual 1px Grid Table: Directors & Decades
-        v.row("sub_stats", native.Style { align: .Stretch, ..S_FRAME }) { v =>
-            v.col("dir_card", native.Style { flex: 1.0, padding: 14.0, gap: 11.0, border_right: 1.0, border_color: LINE_HAIR }) { v =>
-                draw_section_tag(mut v, "dh", "高频导演")
+        // Frameless 2-Column List: Directors & Decades
+        v.row("sub_stats", native.Style { gap: 22.0, padding_top: 18.0, border_top: 1.0, border_color: LINE_HAIR, align: .Start }) { v =>
+            v.col("dir_card", native.Style { flex: 1.0, gap: 10.0 }) { v =>
+                v.text("dh", "高频导演", T_LABEL)
                 if rep.top_directors.len() == 0 {
                     v.text("de", "暂无数据", T_SUB)
                 } else {
@@ -3316,15 +3219,15 @@ priv fn draw_report(s: State, mut v: native.View<Msg>) {
                     for i in 0..d_limit {
                         let d = rep.top_directors[i]
                         v.row("dr_$i", native.Style { justify: .Between, align: .Baseline, gap: 6.0 }) { v =>
-                            v.lines("dn", d.label, 1, native.Style { flex: 1.0, font_size: 13.0, weight: if i == 0 { .Bold } else { .Regular }, color: if i == 0 { INK_PRIMARY } else { INK_SECONDARY } })
-                            v.text("dc", "${d.count}", native.Style { font_size: 12.0, weight: .Bold, color: if i == 0 { BLOOD_RED } else { INK_TERTIARY }, font: .Mono, tabular: true })
+                            v.lines("dn", d.label, 1, native.Style { flex: 1.0, font_size: 13.5, weight: if i == 0 { .Bold } else { .Semibold }, color: if i == 0 { INK_PRIMARY } else { INK_SECONDARY } })
+                            v.text("dc", "${d.count}", native.Style { font_size: 12.5, weight: .Bold, color: if i == 0 { INK_PRIMARY } else { INK_TERTIARY }, tabular: true })
                         }
                     }
                 }
             }
 
-            v.col("dec_card", native.Style { flex: 1.0, padding: 14.0, gap: 11.0 }) { v =>
-                draw_section_tag(mut v, "eh", "年代分布")
+            v.col("dec_card", native.Style { flex: 1.0, gap: 10.0 }) { v =>
+                v.text("eh", "年代分布", T_LABEL)
                 if rep.top_decades.len() == 0 {
                     v.text("ee", "暂无数据", T_SUB)
                 } else {
@@ -3332,39 +3235,42 @@ priv fn draw_report(s: State, mut v: native.View<Msg>) {
                     for i in 0..e_limit {
                         let e = rep.top_decades[i]
                         v.row("er_$i", native.Style { justify: .Between, align: .Baseline, gap: 6.0 }) { v =>
-                            v.lines("en", e.label, 1, native.Style { flex: 1.0, font_size: 12.5, weight: if i == 0 { .Bold } else { .Regular }, color: if i == 0 { INK_PRIMARY } else { INK_SECONDARY }, font: .Mono, tabular: true })
-                            v.text("ec", "${e.count}", native.Style { font_size: 12.0, weight: .Bold, color: if i == 0 { INK_PRIMARY } else { INK_TERTIARY }, font: .Mono, tabular: true })
+                            v.lines("en", e.label, 1, native.Style { flex: 1.0, font_size: 13.0, weight: if i == 0 { .Bold } else { .Semibold }, color: if i == 0 { INK_PRIMARY } else { INK_SECONDARY }, tabular: true })
+                            v.text("ec", "${e.count}", native.Style { font_size: 12.5, weight: .Bold, color: if i == 0 { INK_PRIMARY } else { INK_TERTIARY }, tabular: true })
                         }
                     }
                 }
             }
         }
 
-        // Featured Poster Wall Section (0px square tight 4px concrete matrix)
+        // Featured Poster Wall (4px micro-rounded, 6px concrete seams)
         if rep.posters.len() > 0 {
-            v.col("wall_card", S_SECTION) { v =>
-                v.row("w_head", native.Style { justify: .Between, align: .Center, gap: 8.0 }) { v =>
+            v.col("wall_card", native.Style { padding_top: 18.0, border_top: 1.0, border_color: LINE_HAIR, gap: 12.0 }) { v =>
+                v.row("w_head", native.Style { justify: .Between, align: .Baseline, gap: 8.0 }) { v =>
                     v.row("w_left", native.Style { gap: 8.0, align: .Center }) { v =>
-                        draw_section_tag(mut v, "wh", "精选海报墙")
+                        v.text("wh", "精选海报墙", T_LABEL)
                         if rep.custom_posters {
                             v.col("wc_wrap", native.Style {
                                 background: BLOOD_RED
-                                radius: 0.0
+                                radius: R_INNER
                                 padding_x: 6.0
-                                padding_y: 2.0
+                                padding_y: 1.5
                             }) { v =>
                                 v.text("wc_tag", "自选", native.Style { font_size: 10.5, weight: .Bold, color: INK_PRIMARY })
                             }
                         }
                     }
-                    v.button("btn_pick", if rep.custom_posters { "更换" } else { "自选" }, .OpenReportPicker, S_BTN_OUTLINE_SM)
+                    v.col("btn_pick", native.Style { padding_x: 4.0, padding_y: 4.0, press_opacity: 0.55 }) { v =>
+                        v.on_press(.OpenReportPicker)
+                        v.text("lbl", if rep.custom_posters { "更换 →" } else { "自选 →" }, native.Style { font_size: 13.0, weight: .Bold, color: INK_SECONDARY })
+                    }
                 }
                 let pn = rep.posters.len()
                 let rows = (pn + 2) / 3
-                v.col("w_grid", native.Style { gap: 4.0 }) { v =>
+                v.col("w_grid", native.Style { gap: 6.0 }) { v =>
                     for r in 0..rows {
                         let start = r * 3
-                        v.row("pr_$r", native.Style { gap: 4.0 }) { v =>
+                        v.row("pr_$r", native.Style { gap: 6.0 }) { v =>
                             for c in 0..3 {
                                 let idx = start + c
                                 if idx < pn {
@@ -3372,8 +3278,8 @@ priv fn draw_report(s: State, mut v: native.View<Msg>) {
                                     v.col("pf_$idx", native.Style {
                                         width: tile_w
                                         height: tile_h
-                                        radius: 0.0
-                                        background: BG_PANEL
+                                        radius: R_POSTER
+                                        background: BG_WELL
                                         overflow: .Hidden
                                     }) { v =>
                                         v.image("pi_$idx", p.display_uri, .Cover, native.Style { width: tile_w, height: tile_h })
@@ -3388,15 +3294,16 @@ priv fn draw_report(s: State, mut v: native.View<Msg>) {
             }
         }
     }
-    if rep_max_y > 40.0 {
-        draw_scrubber(mut v, s.sub_scrub_active, s.sub_scrub_ratio, rep_view_h, bottom, rep_max_y, scrub_pct_label(s.sub_scrub_ratio), false, "root/sub_layer/rep_body/rep_scroll")
+    let (r_vh, r_max_y, r_ratio) = resolve_scroll_metrics(v, "root/sub_layer/rep_body/rep_scroll", rep_view_h, rep_max_y, s.sub_scrub_active, s.sub_scrub_ratio)
+    if r_max_y > 24.0 {
+        draw_scrubber(mut v, s.sub_scrub_active, r_ratio, r_vh, bottom, r_max_y, scrub_pct_label(r_ratio), false, "root/sub_layer/rep_body/rep_scroll")
     }
     }
 }
 
-// 5B. REPORT POSTER PICKER SCREEN (0px Square Grid Selector)
+// 5B. REPORT POSTER PICKER SCREEN (4px Micro-Rounded Grid Selector)
 priv fn draw_report_picker(s: State, mut v: native.View<Msg>) {
-    let top = v.env.top + 6.0
+    let top = v.env.top + 8.0
     let bottom = v.env.bottom + 24.0
     let screen_w = if v.env.width > 200.0 { v.env.width } else { 390.0 }
     let narrow = screen_w < 365.0
@@ -3404,29 +3311,28 @@ priv fn draw_report_picker(s: State, mut v: native.View<Msg>) {
     let candidates = report_picker_indices(s, v.clock())
 
     v.col("pick_top", native.Style { padding_top: top, background: BG_PURE }) { v =>
-        v.row("p_bar", native.Style { height: 44.0, align: .Center, justify: .Between, border_bottom: 1.0, border_color: LINE_HAIR }) { v =>
-            draw_back_icon(mut v, .CloseReportPicker)
-            v.row("p_trow", native.Style { flex: 1.0, padding_left: 14.0, gap: 10.0, align: .Center }) { v =>
-                v.text("p_title", "自选海报", T_H2)
-                v.text("p_cnt", "${picks.len()}/6", native.Style { font_size: 12.5, weight: .Bold, color: BLOOD_RED, font: .Mono, tabular: true })
+        v.row("p_bar", native.Style { height: 46.0, padding_x: 12.0, align: .Center, justify: .Between }) { v =>
+            v.row("p_left", native.Style { align: .Center, gap: 6.0 }) { v =>
+                draw_back_icon(mut v, .CloseReportPicker)
+                v.row("p_trow", native.Style { gap: 10.0, align: .Baseline }) { v =>
+                    v.text("p_title", "自选海报", T_H2)
+                    v.text("p_cnt", "${picks.len()}/6", native.Style { font_size: 13.5, weight: .Bold, color: BLOOD_RED, tabular: true })
+                }
             }
             v.col("done", native.Style {
-                height: 44.0
-                padding_x: 16.0
-                radius: 0.0
-                background: BLOOD_RED
-                justify: .Center
-                align: .Center
-                press_opacity: 0.80
+                padding_x: 12.0
+                padding_y: 8.0
+                radius: R_CTRL
+                press_opacity: 0.60
             }) { v =>
                 v.on_press(.CloseReportPicker)
-                v.text("lbl", "完成", native.Style { font_size: 13.0, weight: .Bold, color: INK_PRIMARY })
+                v.text("lbl", "完成", native.Style { font_size: 14.0, weight: .Bold, color: INK_PRIMARY })
             }
         }
 
-        v.row("p_search", native.Style { padding_x: 12.0, padding_y: 10.0, gap: if narrow { 6.0 } else { 8.0 }, align: .Center, border_bottom: 1.0, border_color: LINE_HAIR }) { v =>
+        v.row("p_search", native.Style { padding_x: 14.0, padding_top: 4.0, padding_bottom: 10.0, gap: if narrow { 6.0 } else { 8.0 }, align: .Center }) { v =>
             let input_style = if narrow {
-                native.Style { flex: 1.0, padding_x: 10.0, ..S_INPUT }
+                native.Style { flex: 1.0, padding_x: 11.0, ..S_INPUT }
             } else {
                 native.Style { flex: 1.0, ..S_INPUT }
             }
@@ -3436,15 +3342,13 @@ priv fn draw_report_picker(s: State, mut v: native.View<Msg>) {
             }
             if picks.len() > 0 {
                 v.button("p_reset", "恢复默认", .ResetReportPosterPicks, native.Style {
-                    background: BLOOD_RED_DARK
+                    background: BG_PANEL
                     color: BLOOD_RED_INK
-                    font_size: 12.0
+                    font_size: 12.5
                     weight: .Bold
-                    padding_x: if narrow { 9.0 } else { 11.0 }
+                    padding_x: if narrow { 10.0 } else { 12.0 }
                     padding_y: 11.0
-                    radius: 0.0
-                    border_width: 1.0
-                    border_color: BLOOD_RED
+                    radius: R_CTRL
                     press_opacity: 0.72
                 })
             }
@@ -3453,9 +3357,10 @@ priv fn draw_report_picker(s: State, mut v: native.View<Msg>) {
         // Selected order preview strip (tap thumbnail to remove)
         if picks.len() > 0 {
             v.row("picked_strip", native.Style {
+                margin_x: 14.0
+                margin_bottom: 8.0
                 background: BG_WELL
-                border_bottom: 1.0
-                border_color: LINE_HAIR
+                radius: R_CTRL
                 padding_x: 12.0
                 padding_y: 9.0
                 gap: 10.0
@@ -3472,7 +3377,7 @@ priv fn draw_report_picker(s: State, mut v: native.View<Msg>) {
                                 v.col("sel_$k", native.Style {
                                     width: 34.0
                                     height: 51.0
-                                    radius: 0.0
+                                    radius: R_INNER
                                     background: BG_PANEL
                                     overflow: .Hidden
                                     border_width: 1.5
@@ -3487,14 +3392,14 @@ priv fn draw_report_picker(s: State, mut v: native.View<Msg>) {
                                         position: .Absolute
                                         top: 0.0
                                         right: 0.0
-                                        width: 15.0
-                                        height: 15.0
-                                        radius: 0.0
+                                        width: 16.0
+                                        height: 16.0
+                                        radius: 2.0
                                         background: BLOOD_RED
                                         justify: .Center
                                         align: .Center
                                     }) { v =>
-                                        v.text("n", "${i + 1}", native.Style { font_size: 9.5, weight: .Bold, color: INK_PRIMARY, font: .Mono })
+                                        v.text("n", "${i + 1}", native.Style { font_size: 10.0, weight: .Bold, color: INK_PRIMARY, tabular: true })
                                     }
                                 }
                             }
@@ -3504,13 +3409,13 @@ priv fn draw_report_picker(s: State, mut v: native.View<Msg>) {
                 }
             }
         } else {
-            v.col("p_hint_bar", native.Style { padding_x: 12.0, padding_y: 8.0, border_bottom: 1.0, border_color: LINE_HAIR }) { v =>
+            v.col("p_hint_bar", native.Style { padding_x: 16.0, padding_bottom: 8.0 }) { v =>
                 v.text("p_hint", "按点击顺序展示，最多 6 张；不选则自动精选", T_MICRO)
             }
         }
 
         if s.notice.len() > 0 {
-            v.col("pn_wrap", native.Style { padding_x: 12.0, padding_top: 8.0 }) { v =>
+            v.col("pn_wrap", native.Style { padding_x: 14.0, padding_bottom: 6.0 }) { v =>
                 draw_notice_bar(s, mut v)
             }
         }
@@ -3527,8 +3432,8 @@ priv fn draw_report_picker(s: State, mut v: native.View<Msg>) {
     }
 
     let screen_h = if v.env.height > 400.0 { v.env.height } else { 840.0 }
-    let pad_x: f32 = 12.0
-    let gap: f32 = 4.0
+    let pad_x: f32 = 14.0
+    let gap: f32 = 6.0
     let poster_w = (screen_w - pad_x * 2.0 - gap * 2.0) / 3.0
     let poster_h = poster_w * 1.5
     let n = candidates.len()
@@ -3540,7 +3445,7 @@ priv fn draw_report_picker(s: State, mut v: native.View<Msg>) {
     let pick_max_y = if pick_content_h > pick_view_h { pick_content_h - pick_view_h } else { 0.0 }
 
     v.col("picker_area", native.Style { flex: 1.0, background: BG_PURE }) { v =>
-    v.list_with("picker_grid", rows, row_h, native.Style { flex: 1.0, padding_x: pad_x, padding_top: 8.0, padding_bottom: bottom }, native.ScrollOptions { bars: false }) { v, r =>
+    v.list_with("picker_grid", rows, row_h, native.Style { flex: 1.0, padding_x: pad_x, padding_top: 6.0, padding_bottom: bottom }, native.ScrollOptions { bars: false }) { v, r =>
         let start = r * 3
         v.row("pgr", native.Style { gap, align: .Start }) { v =>
             for c in 0..3 {
@@ -3554,8 +3459,8 @@ priv fn draw_report_picker(s: State, mut v: native.View<Msg>) {
                     v.col("pk_$key", native.Style {
                         width: poster_w
                         height: poster_h
-                        radius: 0.0
-                        background: BG_PANEL
+                        radius: R_POSTER
+                        background: BG_WELL
                         overflow: .Hidden
                         border_width: if selected { 2.0 } else { 0.0 }
                         border_color: if selected { BLOOD_RED } else { BG_PURE }
@@ -3568,16 +3473,16 @@ priv fn draw_report_picker(s: State, mut v: native.View<Msg>) {
                         if selected {
                             v.col("badge", native.Style {
                                 position: .Absolute
-                                top: 0.0
-                                right: 0.0
-                                width: 24.0
-                                height: 24.0
-                                radius: 0.0
+                                top: 4.0
+                                right: 4.0
+                                width: 22.0
+                                height: 22.0
+                                radius: R_INNER
                                 background: BLOOD_RED
                                 justify: .Center
                                 align: .Center
                             }) { v =>
-                                v.text("ord", "$order", native.Style { font_size: 12.0, weight: .Bold, color: INK_PRIMARY, font: .Mono })
+                                v.text("ord", "$order", native.Style { font_size: 12.0, weight: .Bold, color: INK_PRIMARY, tabular: true })
                             }
                         }
                     }
@@ -3585,8 +3490,9 @@ priv fn draw_report_picker(s: State, mut v: native.View<Msg>) {
             }
         }
     }
-    if pick_max_y > 20.0 {
-        let est_idx_f = clamp_f32(s.sub_scrub_ratio, 0.0, 1.0) * (n - 1).to_f32()
+    let (p_vh, p_max_y, p_ratio) = resolve_scroll_metrics(v, "root/sub_layer/picker_area/picker_grid", pick_view_h, pick_max_y, s.sub_scrub_active, s.sub_scrub_ratio)
+    if p_max_y > 24.0 {
+        let est_idx_f = clamp_f32(p_ratio, 0.0, 1.0) * (n - 1).to_f32()
         let est_idx = est_idx_f.to_u64()
         let safe_idx = if est_idx < n { est_idx } else { n - 1 }
         let cur_m = s.movies[candidates[safe_idx]]
@@ -3595,126 +3501,164 @@ priv fn draw_report_picker(s: State, mut v: native.View<Msg>) {
         } else {
             cur_m.watched_date[0..7].clone()
         }
-        draw_scrubber(mut v, s.sub_scrub_active, s.sub_scrub_ratio, pick_view_h, bottom, pick_max_y, scrub_label, false, "root/sub_layer/picker_area/picker_grid")
+        draw_scrubber(mut v, s.sub_scrub_active, p_ratio, p_vh, bottom, p_max_y, scrub_label, false, "root/sub_layer/picker_area/picker_grid")
     }
     }
 }
 
-// 6. SETTINGS & LOCAL JSON BACKUP SCREEN (1px Concrete Ledger Blocks, Zero Cards)
+// 6. SETTINGS SCREEN (Ultra-Minimal 5-Row Checklist — Collapsible Inputs by Default, Zero Stat Boxes)
 priv fn draw_settings(s: State, mut v: native.View<Msg>) {
-    let top = v.env.top + 6.0
+    let top = v.env.top + 8.0
     let bottom = v.env.bottom + 36.0
     let screen_h = if v.env.height > 400.0 { v.env.height } else { 840.0 }
     let fs = font_scale_clamped(v.env)
-    let movie_count: u64 = 0
-    let tv_count: u64 = 0
-    let total_logs: u64 = 0
-    for m in s.movies {
-        if m.media_type == "tv" { tv_count += 1 } else { movie_count += 1 }
-        total_logs += if m.logs.len() > 0 { m.logs.len() } else { 1 }
-    }
+    let key_configured = s.api_key.trim().len() > 0
+    let proxy_label = if s.proxy_host.trim().len() > 0 { s.proxy_host.trim().clone() } else { "直连官方" }
 
     v.col("set_top", native.Style { padding_top: top, background: BG_PURE }) { v =>
-        v.row("set_bar", native.Style { height: 44.0, align: .Center, border_bottom: 1.0, border_color: LINE_HAIR }) { v =>
+        v.row("set_bar", native.Style { height: 46.0, padding_x: 12.0, align: .Center, gap: 6.0 }) { v =>
             draw_back_icon(mut v, .GoHome)
-            v.text("set_title", "设置", native.Style { flex: 1.0, padding_left: 14.0, ..T_H2 })
+            v.text("set_title", "设置", T_H2)
         }
+        draw_inset_rule(mut v, "set_rule")
     }
 
     let set_view_h = if screen_h - top - 56.0 > 200.0 { screen_h - top - 56.0 } else { 200.0 }
-    let set_content_h = 620.0 * fs + bottom
+    let extra_open: f32 = (if s.settings_key_open { 120.0 } else { 0.0 }) + (if s.settings_proxy_open { 120.0 } else { 0.0 })
+    let set_content_h = (420.0 + extra_open) * fs + bottom
     let set_max_y = if set_content_h > set_view_h { set_content_h - set_view_h } else { 0.0 }
 
     v.col("set_body", native.Style { flex: 1.0, background: BG_PURE }) { v =>
-    v.scroll_with("set_scroll", native.Style { flex: 1.0, padding_x: 16.0, padding_top: 16.0, padding_bottom: bottom, gap: 20.0 }, native.ScrollOptions { bars: false }) { v =>
-        draw_notice_bar(s, mut v)
-
-        // Section 1: 3-Column 1px Concrete Library Summary Grid
-        v.row("stat_card", S_FRAME) { v =>
-            v.col("st_m", native.Style { flex: 1.0, padding_y: 14.0, align: .Center, gap: 4.0, border_right: 1.0, border_color: LINE_HAIR }) { v =>
-                v.text("n", "$movie_count", native.Style { font_size: 24.0, weight: .Bold, color: INK_PRIMARY, font: .Mono, tabular: true })
-                v.text("l", "电影", T_MICRO)
-            }
-            v.col("st_t", native.Style { flex: 1.0, padding_y: 14.0, align: .Center, gap: 4.0, border_right: 1.0, border_color: LINE_HAIR }) { v =>
-                v.text("n", "$tv_count", native.Style { font_size: 24.0, weight: .Bold, color: INK_PRIMARY, font: .Mono, tabular: true })
-                v.text("l", "剧集", T_MICRO)
-            }
-            v.col("st_l", native.Style { flex: 1.0, padding_y: 14.0, align: .Center, gap: 4.0 }) { v =>
-                v.text("n", "$total_logs", native.Style { font_size: 24.0, weight: .Bold, color: BLOOD_RED, font: .Mono, tabular: true })
-                v.text("l", "次观看", T_MICRO)
+    v.scroll_with("set_scroll", native.Style { flex: 1.0, padding_x: 20.0, padding_top: 8.0, padding_bottom: bottom }, native.ScrollOptions { bars: false }) { v =>
+        if s.notice.len() > 0 {
+            v.col("set_notice_wrap", native.Style { padding_top: 6.0, padding_bottom: 10.0 }) { v =>
+                draw_notice_bar(s, mut v)
             }
         }
 
-        // Section 2: TMDB API Configuration
-        v.col("tmdb_card", S_SECTION) { v =>
-            draw_section_tag(mut v, "t_h", "TMDB 数据源")
-            v.col("f_key", native.Style { gap: 6.0 }) { v =>
-                v.text("k_lbl", "API Key", T_MICRO)
-                v.field("key_in", s.api_key, native.Field { placeholder: "输入你的 TMDB API Key", placeholder_color: INK_MUTED, secure: true, autocorrect: false, capitalize: .None, tint: BLOOD_RED }, S_INPUT_MONO) { move t => .EditApiKey(move t) }
-            }
-            v.col("f_proxy", native.Style { gap: 6.0 }) { v =>
-                v.text("p_lbl", "自定义代理域名（可选）", T_MICRO)
-                v.field("proxy_in", s.proxy_host, native.Field { placeholder: "留空则直连官方（配合系统代理）", placeholder_color: INK_MUTED, autocorrect: false, capitalize: .None, tint: BLOOD_RED }, S_INPUT) { move t => .EditProxyHost(move t) }
-            }
-            v.button("save_cfg", "保存配置", .SaveSettings, S_BTN_RED)
-        }
-
-        // Section 3: Local JSON Backup
-        v.col("bak_card", S_SECTION) { v =>
-            v.col("b_head", native.Style { gap: 4.0 }) { v =>
-                draw_section_tag(mut v, "b_h", "本地备份")
-                v.text("b_sub", "离线 JSON 文件导入与导出，数据完全保存在本机", T_SUB)
-            }
-            v.row("b_row", native.Style { gap: 10.0 }) { v =>
-                v.button("btn_exp", if s.exporting { "导出中..." } else { "导出 JSON" }, .StartExportJson, native.Style { flex: 1.0, ..S_BTN_RED })
-                v.button("btn_imp", if s.importing { "读取中..." } else { "导入 JSON" }, .StartImportJson, native.Style { flex: 1.0, ..S_BTN_OUTLINE })
-            }
-        }
-
-        // Section 4: Version & Attribution
-        v.col("about_card", native.Style { padding_top: 16.0, border_top: 1.0, border_color: LINE_HAIR, gap: 12.0 }) { v =>
-            v.row("ab_ver_row", native.Style {
-                background: BG_WELL
-                border_width: 1.0
-                border_color: if s.update_has_new { BLOOD_RED } else { LINE_HAIR }
-                radius: 0.0
-                padding_x: 14.0
-                padding_y: 13.0
+        // Row 1: TMDB API Key (single clean row; tap to expand inline editor)
+        v.col("row_key_wrap", native.Style { border_bottom: 1.0, border_color: LINE_HAIR }) { v =>
+            v.row("row_key", native.Style {
+                height: 60.0
                 justify: .Between
                 align: .Center
-                gap: 8.0
-                press_background: BG_ACTIVE
+                gap: 12.0
+                press_background: BG_WELL
             }) { v =>
-                v.on_press(.TapVersionRow)
-                v.row("ab_left", native.Style { gap: 8.0, align: .Center }) { v =>
-                    v.col("vsq", native.Style { width: 5.0, height: 5.0, radius: 0.0, background: if s.update_has_new { BLOOD_RED } else { INK_TERTIARY } }) { v => }
-                    v.text("ab_ver", "JUST SEEN / $APP_VERSION", native.Style { font_size: 12.0, weight: .Bold, color: if s.update_has_new { INK_PRIMARY } else { INK_SECONDARY }, font: .Mono, tabular: true })
-                }
-                if s.update_has_new {
-                    v.col("ab_new", native.Style {
-                        background: BLOOD_RED
-                        radius: 0.0
-                        padding_x: 8.0
-                        padding_y: 3.0
-                    }) { v =>
-                        v.text("ab_ver_tag", "新版本 ↗", native.Style { font_size: 11.0, weight: .Bold, color: INK_PRIMARY })
-                    }
-                } else if s.update_checking && s.update_manual_check {
-                    v.text("ab_ver_tag", "检查中...", native.Style { font_size: 12.0, weight: .Medium, color: INK_TERTIARY })
-                } else if s.update_hint.len() > 0 {
-                    v.text("ab_ver_tag", s.update_hint, native.Style { font_size: 12.0, weight: .Bold, color: INK_PRIMARY })
-                } else {
-                    v.text("ab_ver_tag", "检查更新", native.Style { font_size: 12.0, weight: .Medium, color: INK_TERTIARY })
-                }
+                v.on_press(.ToggleSettingsKeyEditor)
+                v.text("k", "TMDB API Key", native.Style { font_size: 15.5, weight: .Bold, color: INK_PRIMARY })
+                v.text("val", if key_configured { "已配置" } else { "未设置" }, native.Style {
+                    font_size: 13.0
+                    weight: .Semibold
+                    color: if key_configured { INK_SECONDARY } else { BLOOD_RED_INK }
+                })
             }
-            v.col("ab_legal", native.Style { gap: 3.0 }) { v =>
-                v.text("ab_tmdb_cn", "本应用使用 TMDB API，但未获得 TMDB 的认可或认证。", native.Style { font_size: 11.0, line_height: 16.0, color: INK_MUTED })
-                v.text("ab_tmdb_en", "This product uses the TMDB API but is not endorsed or certified by TMDB.", native.Style { font_size: 11.0, line_height: 16.0, color: INK_MUTED })
+            if s.settings_key_open {
+                v.col("key_editor", native.Style { padding_bottom: 16.0, gap: 10.0 }) { v =>
+                    v.field("key_in", s.api_key, native.Field { placeholder: "输入你的 TMDB API Key", placeholder_color: INK_MUTED, secure: true, autocorrect: false, capitalize: .None, tint: BLOOD_RED }, S_INPUT_MONO) { move t => .EditApiKey(move t) }
+                    v.row("key_btns", native.Style { gap: 8.0 }) { v =>
+                        v.button("save_cfg", "保存", .SaveSettings, native.Style { flex: 1.0, padding_y: 11.0, ..S_BTN_RED })
+                        v.button("close_key", "收起", .ToggleSettingsKeyEditor, native.Style { padding_x: 18.0, padding_y: 11.0, ..S_BTN_OUTLINE })
+                    }
+                }
             }
         }
+
+        // Row 2: Custom Proxy Host (collapsed to one row by default)
+        v.col("row_proxy_wrap", native.Style { border_bottom: 1.0, border_color: LINE_HAIR }) { v =>
+            v.row("row_proxy", native.Style {
+                height: 60.0
+                justify: .Between
+                align: .Center
+                gap: 12.0
+                press_background: BG_WELL
+            }) { v =>
+                v.on_press(.ToggleSettingsProxyEditor)
+                v.text("k", "自定义代理", native.Style { font_size: 15.5, weight: .Bold, color: INK_PRIMARY })
+                v.lines("val", proxy_label, 1, native.Style { flex: 1.0, font_size: 13.0, weight: .Semibold, color: INK_TERTIARY, text_align: .Right })
+            }
+            if s.settings_proxy_open {
+                v.col("proxy_editor", native.Style { padding_bottom: 16.0, gap: 10.0 }) { v =>
+                    v.field("proxy_in", s.proxy_host, native.Field { placeholder: "留空则直连官方（配合系统代理）", placeholder_color: INK_MUTED, autocorrect: false, capitalize: .None, tint: BLOOD_RED }, S_INPUT) { move t => .EditProxyHost(move t) }
+                    v.row("proxy_btns", native.Style { gap: 8.0 }) { v =>
+                        v.button("save_proxy", "保存", .SaveSettings, native.Style { flex: 1.0, padding_y: 11.0, ..S_BTN_RED })
+                        v.button("close_proxy", "收起", .ToggleSettingsProxyEditor, native.Style { padding_x: 18.0, padding_y: 11.0, ..S_BTN_OUTLINE })
+                    }
+                }
+            }
+        }
+
+        // Row 3: Export Local JSON Backup
+        v.row("btn_exp", native.Style {
+            height: 60.0
+            border_bottom: 1.0
+            border_color: LINE_HAIR
+            justify: .Between
+            align: .Center
+            gap: 12.0
+            press_background: BG_WELL
+        }) { v =>
+            v.on_press(.StartExportJson)
+            v.text("k", "导出 JSON 备份", native.Style { font_size: 15.5, weight: .Bold, color: INK_PRIMARY })
+            v.row("v_r", native.Style { gap: 8.0, align: .Center }) { v =>
+                v.text("val", if s.exporting { "导出中..." } else { "${s.movies.len()} 部" }, native.Style { font_size: 13.0, weight: .Semibold, color: INK_TERTIARY, tabular: true })
+                draw_icon_arrow_right(mut v, "exp_arr", INK_TERTIARY)
+            }
+        }
+
+        // Row 4: Import Local JSON Backup
+        v.row("btn_imp", native.Style {
+            height: 60.0
+            border_bottom: 1.0
+            border_color: LINE_HAIR
+            justify: .Between
+            align: .Center
+            gap: 12.0
+            press_background: BG_WELL
+        }) { v =>
+            v.on_press(.StartImportJson)
+            v.text("k", "导入 JSON 备份", native.Style { font_size: 15.5, weight: .Bold, color: INK_PRIMARY })
+            v.row("v_r", native.Style { gap: 8.0, align: .Center }) { v =>
+                if s.importing {
+                    v.text("val", "读取中...", native.Style { font_size: 13.0, weight: .Semibold, color: INK_TERTIARY })
+                }
+                draw_icon_arrow_right(mut v, "imp_arr", INK_TERTIARY)
+            }
+        }
+
+        // Row 5: Version & Update Check
+        v.row("ab_ver_row", native.Style {
+            height: 60.0
+            justify: .Between
+            align: .Center
+            gap: 10.0
+            press_background: BG_WELL
+        }) { v =>
+            v.on_press(.TapVersionRow)
+            v.text("k", "版本", native.Style { font_size: 15.5, weight: .Bold, color: INK_PRIMARY })
+            v.row("ab_right", native.Style { gap: 8.0, align: .Center }) { v =>
+                if s.update_has_new {
+                    v.col("ver_dot", native.Style { width: 6.0, height: 6.0, radius: 3.0, background: BLOOD_RED }) { v => }
+                    v.text("ab_ver_tag", "新版本 ${s.update_info.versionName}", native.Style { font_size: 13.0, weight: .Bold, color: BLOOD_RED, tabular: true })
+                } else if s.update_checking && s.update_manual_check {
+                    v.text("ab_ver_tag", "检查中...", native.Style { font_size: 13.0, weight: .Semibold, color: INK_TERTIARY })
+                } else if s.update_hint.len() > 0 {
+                    v.text("ab_ver_tag", s.update_hint, native.Style { font_size: 13.0, weight: .Bold, color: INK_PRIMARY })
+                } else {
+                    v.text("ab_ver_tag", APP_VERSION, native.Style { font_size: 13.0, weight: .Semibold, color: INK_TERTIARY, tabular: true })
+                }
+            }
+        }
+
+        // Subtle TMDB attribution
+        v.col("ab_legal", native.Style { padding_top: 28.0, gap: 4.0 }) { v =>
+            v.text("ab_tmdb_cn", "本应用使用 TMDB API，但未获得 TMDB 的认可或认证。", native.Style { font_size: 11.5, line_height: 17.5, weight: .Medium, color: INK_MUTED })
+            v.text("ab_tmdb_en", "This product uses the TMDB API but is not endorsed or certified by TMDB.", native.Style { font_size: 11.5, line_height: 17.5, weight: .Medium, color: INK_MUTED })
+        }
     }
-    if set_max_y > 40.0 {
-        draw_scrubber(mut v, s.sub_scrub_active, s.sub_scrub_ratio, set_view_h, bottom, set_max_y, scrub_pct_label(s.sub_scrub_ratio), false, "root/sub_layer/set_body/set_scroll")
+    let (set_vh, set_max_real, set_ratio) = resolve_scroll_metrics(v, "root/sub_layer/set_body/set_scroll", set_view_h, set_max_y, s.sub_scrub_active, s.sub_scrub_ratio)
+    if set_max_real > 24.0 {
+        draw_scrubber(mut v, s.sub_scrub_active, set_ratio, set_vh, bottom, set_max_real, scrub_pct_label(set_ratio), false, "root/sub_layer/set_body/set_scroll")
     }
     }
 }

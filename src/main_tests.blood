@@ -82,7 +82,7 @@ test "tv series search, genre filter, local search by date and hardware back" {
     let t = native.Test.open<State, Msg>(init, draw, on)
 
     // Unified search: open Search, search TV series via TMDB, and log a season label
-    t.tap("root/home_layer/home_dock/btn_search")
+    t.tap("root/home_layer/home_top/bar/bar_left/btn_search")
     t.type_text("root/sub_layer/search_top/s_row/q_input", "Breaking Bad")
     t.tap("root/sub_layer/search_top/s_row/go")
     t.reply("http", 200, "{\"results\":[{\"id\":999,\"media_type\":\"person\",\"name\":\"Bryan Cranston\"},{\"id\":1396,\"media_type\":\"tv\",\"original_language\":\"en\",\"name\":\"绝命毒师\",\"original_name\":\"Breaking Bad\",\"first_air_date\":\"2008-01-20\",\"overview\":\"化学老师\",\"poster_path\":\"/bb.jpg\",\"vote_average\":8.9}]}")
@@ -117,9 +117,9 @@ test "tv series search, genre filter, local search by date and hardware back" {
     t.tap("root/home_layer/home_top/bar/brand")
     assert t.app.state.scrub_ratio == 0.0
     assert t.app.state.view_mode == "grid"
-    t.tap("root/home_layer/home_dock/btn_mode")
+    t.tap("root/home_layer/home_top/bar/bar_left/btn_mode")
     assert t.app.state.view_mode == "timeline"
-    t.tap("root/home_layer/home_dock/btn_mode")
+    t.tap("root/home_layer/home_top/bar/bar_left/btn_mode")
     assert t.app.state.view_mode == "grid"
 
     // Filter by TV media (1st level) and genre sub-category (2nd level)
@@ -132,7 +132,7 @@ test "tv series search, genre filter, local search by date and hardware back" {
     t.tap("root/home_layer/home_top/seg_wrap/media_seg/m_all")
 
     // Unified search instantly matches local library by date or season label
-    t.tap("root/home_layer/home_dock/btn_search")
+    t.tap("root/home_layer/home_top/bar/bar_left/btn_search")
     t.type_text("root/sub_layer/search_top/s_row/q_input", "2026-05")
     assert local_search_indices(t.app.state).len() == 1
     t.type_text("root/sub_layer/search_top/s_row/q_input", "第 1 季")
@@ -195,7 +195,7 @@ test "report computes monthly, yearly, all stats and triggers 9:16 export" {
 
     let init = State { movies_loaded: true, config_loaded: true, movies: [MovieEntry { tmdb_id: 1, title: "奥本海默", runtime: 180, watched_date: "2026-12-20" }] }
     let t = native.Test.open<State, Msg>(init, draw, on)
-    t.tap("root/home_layer/home_dock/btn_report")
+    t.tap("root/home_layer/home_top/bar/bar_right/btn_report")
     assert t.app.state.screen is .Report
     t.tap("root/sub_layer/rep_top/r_bar/exp_top")
     assert t.app.state.exporting_report == true
@@ -227,7 +227,7 @@ test "search resets on back/reopen, preserves on editor back, clears stale resul
     let t = native.Test.open<State, Msg>(init, draw, on)
 
     // 1. Multi-token local search matches across fields ("沙丘 2021", "丹尼斯 科幻")
-    t.tap("root/home_layer/home_dock/btn_search")
+    t.tap("root/home_layer/home_top/bar/bar_left/btn_search")
     t.type_text("root/sub_layer/search_top/s_row/q_input", "沙丘 2021")
     assert local_search_indices(t.app.state).len() == 1
     t.type_text("root/sub_layer/search_top/s_row/q_input", "丹尼斯 科幻")
@@ -288,7 +288,7 @@ test "search resets on back/reopen, preserves on editor back, clears stale resul
     assert t.app.state.notice == ""
 
     // Re-opening Search starts completely clean
-    t.tap("root/home_layer/home_dock/btn_search")
+    t.tap("root/home_layer/home_top/bar/bar_left/btn_search")
     assert t.app.state.search_query == ""
     assert t.app.state.search_results.len() == 0
 
@@ -300,14 +300,14 @@ test "search resets on back/reopen, preserves on editor back, clears stale resul
     assert t.app.state.search_results.len() == 0
 
     // 5. Intuitive return stack from Search -> Detail (local hit & TMDB already-watched hit) -> Back returns to Search!
-    t.tap("root/home_layer/home_dock/btn_search")
+    t.tap("root/home_layer/home_top/bar/bar_left/btn_search")
     t.type_text("root/sub_layer/search_top/s_row/q_input", "沙丘")
     // Local hit exists: tapping local card -> Detail -> Back returns to Search with query preserved
     t.tap("root/sub_layer/search_body/search_scroll/loc_movie_438631")
     assert t.app.state.screen is .Detail(_, _)
     assert t.app.state.detail_from_search == true
     // Detail -> Edit -> Save -> back to Detail -> Back STILL returns to Search!
-    t.tap("root/sub_layer/det_dock/edit")
+    t.tap("root/sub_layer/det_top/d_bar/edit")
     assert t.app.state.screen is .Editor
     assert t.app.state.editor_from_search == false
     t.tap("root/sub_layer/ed_body/ed_scroll/save")
@@ -376,7 +376,7 @@ test "report duration tiers, custom poster picker ordering, 6-poster cap and leg
     let t = native.Test.open<State, Msg>(init, draw, on)
 
     // Open Report -> Open Poster Picker
-    t.tap("root/home_layer/home_dock/btn_report")
+    t.tap("root/home_layer/home_top/bar/bar_right/btn_report")
     t.tap("root/sub_layer/rep_body/rep_scroll/wall_card/w_head/btn_pick")
     assert t.app.state.screen is .ReportPicker
 
@@ -520,7 +520,7 @@ test "featured posters use Bayesian credibility, personal love, director dedup a
         movies: [legacy_m, broken_exact, broken_merged, existing_main_tv]
     }
     let t = native.Test.open<State, Msg>(init, draw, on)
-    t.tap("root/home_layer/home_dock/btn_report")
+    t.tap("root/home_layer/home_top/bar/bar_right/btn_report")
     assert t.app.state.refresh_queue.len() == 3
     // 1st movie refreshes cleanly
     t.reply("http", 200, "{\"id\":278,\"vote_average\":8.737,\"vote_count\":32229}")
@@ -543,9 +543,9 @@ test "featured posters use Bayesian credibility, personal love, director dedup a
     assert t.app.state.notice == ""
 
     // 3. Manual rematch in Editor merges 唐人街探案2 (2024) into existing 唐人街探案 (tv #97317) preserving watch date
-    t.tap("root/sub_layer/rep_top/r_bar/back")
+    t.tap("root/sub_layer/rep_top/r_bar/r_left/back")
     t.tap("root/home_layer/list_area/home_grid/0/gr/tile_tv_278136")
-    t.tap("root/sub_layer/det_dock/edit")
+    t.tap("root/sub_layer/det_top/d_bar/edit")
     t.tap("root/sub_layer/ed_body/ed_scroll/rematch_box/btn_rematch")
     assert t.app.state.screen is .Search
     assert t.app.state.rematch_active == true
@@ -567,7 +567,7 @@ test "featured posters use Bayesian credibility, personal love, director dedup a
         off_movies.push(MovieEntry { media_type: "movie", tmdb_id: i.to_i64(), title: "片$i", year: "2026", watched_date: "2026-12-0$i" })
     }
     let t_off = native.Test.open<State, Msg>(State { movies_loaded: true, config_loaded: true, api_key: "k", movies: off_movies }, draw, on)
-    t_off.tap("root/home_layer/home_dock/btn_report")
+    t_off.tap("root/home_layer/home_top/bar/bar_right/btn_report")
     assert t_off.app.state.refresh_queue.len() == 5
     t_off.reply("http", 503, "")
     t_off.reply("http", 0, "")
@@ -599,10 +599,10 @@ test "update check detects newer version and parses notes and releaseUrl" {
 test "update check treats equal or lower versionCode as up-to-date and shows hint on manual tap" {
     let init = State { movies_loaded: true, config_loaded: true }
     let t = native.Test.open<State, Msg>(init, draw, on)
-    t.tap("root/home_layer/home_dock/btn_set")
+    t.tap("root/home_layer/home_top/bar/bar_right/btn_set")
     assert t.app.state.screen is .Settings
 
-    t.tap("root/sub_layer/set_body/set_scroll/about_card/ab_ver_row")
+    t.tap("root/sub_layer/set_body/set_scroll/ab_ver_row")
     assert t.app.state.update_checking == true
     assert t.app.state.update_manual_check == true
     t.reply("movieHost", 200, "{\"versionCode\":$APP_VERSION_CODE,\"versionName\":\"$APP_VERSION\",\"notes\":\"\",\"releaseUrl\":\"\",\"apkUrl\":\"\"}")
@@ -616,7 +616,7 @@ test "update check treats equal or lower versionCode as up-to-date and shows hin
 
     // Lower versionCode also stays not-new after 10s cooldown
     t.wait(10050.0)
-    t.tap("root/sub_layer/set_body/set_scroll/about_card/ab_ver_row")
+    t.tap("root/sub_layer/set_body/set_scroll/ab_ver_row")
     let lower_code = APP_VERSION_CODE - 5
     t.reply("movieHost", 200, "{\"versionCode\":$lower_code,\"versionName\":\"2026.12.01-0000Z\",\"notes\":\"\",\"releaseUrl\":\"\",\"apkUrl\":\"\"}")
     assert t.app.state.update_has_new == false
@@ -638,8 +638,8 @@ test "ignoring an update persists ignored_update_code, hides same version, and a
         update_has_new: true
     }
     let t = native.Test.open<State, Msg>(init, draw, on)
-    t.tap("root/home_layer/home_dock/btn_set")
-    t.tap("root/sub_layer/set_body/set_scroll/about_card/ab_ver_row")
+    t.tap("root/home_layer/home_top/bar/bar_right/btn_set")
+    t.tap("root/sub_layer/set_body/set_scroll/ab_ver_row")
     assert t.app.state.update_modal_open == true
 
     // HardwareBack closes modal without leaving Settings
@@ -648,7 +648,7 @@ test "ignoring an update persists ignored_update_code, hides same version, and a
     assert t.app.state.screen is .Settings
 
     // Reopen and tap "忽略此版本"
-    t.tap("root/sub_layer/set_body/set_scroll/about_card/ab_ver_row")
+    t.tap("root/sub_layer/set_body/set_scroll/ab_ver_row")
     assert t.app.state.update_modal_open == true
     t.tap("root/upd_modal/upd_card/upd_acts/btn_upd_ign")
     assert t.app.state.ignored_update_code == next_code
@@ -656,14 +656,14 @@ test "ignoring an update persists ignored_update_code, hides same version, and a
     assert t.app.state.update_modal_open == false
 
     // Receiving the same version again stays ignored
-    t.tap("root/sub_layer/set_body/set_scroll/about_card/ab_ver_row")
+    t.tap("root/sub_layer/set_body/set_scroll/ab_ver_row")
     t.reply("movieHost", 200, "{\"versionCode\":$next_code,\"versionName\":\"2027.01.01-0800Z\",\"notes\":\"优化启动速度\",\"releaseUrl\":\"\",\"apkUrl\":\"\"}")
     assert t.app.state.update_has_new == false
     assert t.app.state.update_modal_open == false
 
     // Receiving an even higher version alerts again
     t.wait(10050.0)
-    t.tap("root/sub_layer/set_body/set_scroll/about_card/ab_ver_row")
+    t.tap("root/sub_layer/set_body/set_scroll/ab_ver_row")
     t.reply("movieHost", 200, "{\"versionCode\":$higher_code,\"versionName\":\"2027.01.02-0900Z\",\"notes\":\"新功能\",\"releaseUrl\":\"https://github.com/DE5DES/just-seen/releases\",\"apkUrl\":\"\"}")
     assert t.app.state.update_has_new == true
     assert t.app.state.update_modal_open == true
@@ -684,8 +684,8 @@ test "update check failure is silent on auto and shows subtle hint on manual" {
 
     // 2. Manual check failure: subtle inline hint "暂时无法检查", no toast, auto-clears after 2s
     let t_man = native.Test.open<State, Msg>(State { movies_loaded: true, config_loaded: true }, draw, on)
-    t_man.tap("root/home_layer/home_dock/btn_set")
-    t_man.tap("root/sub_layer/set_body/set_scroll/about_card/ab_ver_row")
+    t_man.tap("root/home_layer/home_top/bar/bar_right/btn_set")
+    t_man.tap("root/sub_layer/set_body/set_scroll/ab_ver_row")
     assert t_man.app.state.update_checking == true
     t_man.reply("movieHost", 200, "")
     assert t_man.app.state.update_checking == false
@@ -729,4 +729,30 @@ test "update download prefers direct apkUrl and falls back to releaseUrl" {
     }, draw, on)
     t_rel.tap("root/upd_modal/upd_card/upd_acts/btn_upd_dl")
     assert t_rel.app.state.pending_open_url == "https://github.com/DE5DES/just-seen/releases/tag/v2027.01.01-0800Z"
+}
+
+test "settings collapses API key and proxy editors by default and auto-closes after save" {
+    let init = State { movies_loaded: true, config_loaded: true }
+    let t = native.Test.open<State, Msg>(init, draw, on)
+    t.tap("root/home_layer/home_top/bar/bar_right/btn_set")
+    assert t.app.state.screen is .Settings
+    assert t.app.state.settings_key_open == false
+    assert t.app.state.settings_proxy_open == false
+
+    t.tap("root/sub_layer/set_body/set_scroll/row_key_wrap/row_key")
+    assert t.app.state.settings_key_open == true
+    assert t.app.state.settings_proxy_open == false
+
+    t.type_text("root/sub_layer/set_body/set_scroll/row_key_wrap/key_editor/key_in", "my_tmdb_key")
+    t.tap("root/sub_layer/set_body/set_scroll/row_key_wrap/key_editor/key_btns/save_cfg")
+    assert t.app.state.api_key == "my_tmdb_key"
+    assert t.app.state.settings_key_open == false
+    assert t.app.state.notice == "已保存"
+
+    t.tap("root/sub_layer/set_body/set_scroll/row_proxy_wrap/row_proxy")
+    assert t.app.state.settings_proxy_open == true
+    t.type_text("root/sub_layer/set_body/set_scroll/row_proxy_wrap/proxy_editor/proxy_in", "tmdb.example.com")
+    t.tap("root/sub_layer/set_body/set_scroll/row_proxy_wrap/proxy_editor/proxy_btns/save_proxy")
+    assert t.app.state.proxy_host == "tmdb.example.com"
+    assert t.app.state.settings_proxy_open == false
 }

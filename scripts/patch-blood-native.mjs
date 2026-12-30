@@ -30,6 +30,57 @@ pub fn View.list_with<Msg>(mut v: View<Msg>, key: str, count: u64, row: f32, s: 
     let i = v.open_scroll(key, s, o, false)`,
   },
   {
+    file: 'controls.blood',
+    name: 'View.scroll_with register scroll metrics',
+    marker: 'let si = v.known_scroll(sid)',
+    oldText: `pub fn View.scroll_with<Msg>(mut v: View<Msg>, key: str, s: Style, o: ScrollOptions, body: |mut View<Msg>| -> ()) {
+    let inside = v.between_bars(s)
+    let _ = v.open_scroll(key, s, o, false)`,
+    newText: `pub fn View.scroll_with<Msg>(mut v: View<Msg>, key: str, s: Style, o: ScrollOptions, body: |mut View<Msg>| -> ()) {
+    let sid = v.id(key)
+    let si = v.known_scroll(sid)
+    if v.probe.kind == P_NONE && si < v.scrolls.len() { v.scrolls[si].turn = v.turn }
+    let inside = v.between_bars(s)
+    let _ = v.open_scroll(key, s, o, false)`,
+  },
+  {
+    file: 'view.blood',
+    name: 'View.scroll_metrics helper',
+    marker: 'pub fn View.scroll_metrics<Msg>',
+    oldText: `pub fn View.font<Msg>(mut v: View<Msg>, family: str) -> Font { .Named(v.name(family) - NAME_COUNT) }`,
+    newText: `pub fn View.font<Msg>(mut v: View<Msg>, family: str) -> Font { .Named(v.name(family) - NAME_COUNT) }
+
+pub fn View.scroll_metrics<Msg>(v: View<Msg>, path: str) -> (f32, f32, f32) {
+    let i = v.scroll_at(Id.of(path))
+    if i >= v.scrolls.len() { return (0.0, 0.0, 0.0) }
+    (v.scrolls[i].y, v.scrolls[i].long, v.scrolls[i].height)
+}`,
+  },
+  {
+    file: 'cmds.blood',
+    name: 'Cmds.scroll_to_instant',
+    marker: 'pub fn Cmds.scroll_to_instant<Msg>',
+    oldText: `pub fn Cmds.scroll_to<Msg>(mut c: Cmds<Msg>, path: str, y: f32) {
+    c.list.push(.ScrollTo { id: Id.of(path), x: 0.0, y, animated: true, row: 0 })
+}`,
+    newText: `pub fn Cmds.scroll_to<Msg>(mut c: Cmds<Msg>, path: str, y: f32) {
+    c.list.push(.ScrollTo { id: Id.of(path), x: 0.0, y, animated: true, row: 0 })
+}
+
+pub fn Cmds.scroll_to_instant<Msg>(mut c: Cmds<Msg>, path: str, y: f32) {
+    c.list.push(.ScrollTo { id: Id.of(path), x: 0.0, y, animated: false, row: 0 })
+}`,
+  },
+  {
+    file: 'runtime.blood',
+    name: 'Runtime.scrolled dirty sync for regular scroll views',
+    marker: 'r.view.scrolls[i].count == 0',
+    oldText: `            if r.view.scrolls[i].moved() { r.dirty = true }
+            return`,
+    newText: `            if r.view.scrolls[i].moved() || r.view.scrolls[i].count == 0 { r.dirty = true }
+            return`,
+  },
+  {
     file: 'tree.blood',
     name: 'F_FIELD_SYNC flag',
     marker: 'pub const F_FIELD_SYNC: u32 = 1024',

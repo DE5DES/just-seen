@@ -198,9 +198,11 @@ pub struct State {
     pub sub_scrub_ratio: f32 = 0.0
     pub sub_scrub_start_ratio: f32 = 0.0
 
-    // Config
+    // Config & collapsed inline setting editors (minimalist Just Manga pattern)
     pub api_key: str = ""
     pub proxy_host: str = ""
+    pub settings_key_open: bool = false
+    pub settings_proxy_open: bool = false
 
     // Online TMDB search & detail fetch
     pub search_query: str = ""
@@ -312,8 +314,8 @@ pub enum Msg {
     // Home view, scroll-to-top, fast scrubber (home + all sub-screens) & classification filters
     ToggleViewMode
     ScrollHomeTop
-    ScrubHome(native.Drag, f32, f32)
-    ScrubSub(str, native.Drag, f32, f32)
+    ScrubHome(native.Drag, f32, f32, f32)
+    ScrubSub(str, native.Drag, f32, f32, f32)
     SetFilterMedia(str)
     SetFilterGenre(str)
     ResetHomeFilters
@@ -348,6 +350,8 @@ pub enum Msg {
     StartRematch(str, i64)
 
     // Settings & JSON backup
+    ToggleSettingsKeyEditor
+    ToggleSettingsProxyEditor
     EditApiKey(str)
     EditProxyHost(str)
     SaveSettings
