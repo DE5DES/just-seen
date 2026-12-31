@@ -838,3 +838,143 @@ test "home virtual list scrubber hides at rest, shows on scroll, and disables wh
     t.settle()
     assert t.has(scrub_path)
 }
+
+test "report supports custom year and month selection, cross-year fallback, and per-period poster picks" {
+    let m_2026_12 = MovieEntry {
+        media_type: "movie", tmdb_id: 101, title: "年末好片", year: "2026", runtime: 130
+        director: "导演A", genres: ["剧情"], tmdb_rating: 8.4, local_poster_uri: "file:///101.jpg"
+        watched_date: "2026-12-28", logs: [WatchLog { id: 1, watched_date: "2026-12-28" }]
+    }
+    let m_rewatch_cross_year = MovieEntry {
+        media_type: "movie", tmdb_id: 102, title: "跨年重刷片", year: "2024", runtime: 110
+        director: "导演B", genres: ["科幻"], tmdb_rating: 8.6, local_poster_uri: "file:///102.jpg"
+        watched_date: "2026-08-15"
+        logs: [
+            WatchLog { id: 2, watched_date: "2026-08-15" }
+            WatchLog { id: 3, watched_date: "2024-05-10" }
+        ]
+    }
+    let m_2024_05 = MovieEntry {
+        media_type: "movie", tmdb_id: 103, title: "旧年影片", year: "2023", runtime: 95
+        director: "导演C", genres: ["悬疑"], tmdb_rating: 7.9, local_poster_uri: "file:///103.jpg"
+        watched_date: "2024-05-20", logs: [WatchLog { id: 4, watched_date: "2024-05-20" }]
+    }
+    let m_unknown = MovieEntry {
+        media_type: "movie", tmdb_id: 104, title: "未知日期片", year: "2020", runtime: 100
+        director: "导演D", genres: ["喜剧"], tmdb_rating: 7.5, local_poster_uri: "file:///104.jpg"
+        watched_date: "", date_unknown: true, logs: [WatchLog { id: 5, watched_date: "", date_unknown: true }]
+    }
+    let lib: Vec<MovieEntry> = [m_2026_12.clone(), m_rewatch_cross_year.clone(), m_2024_05.clone(), m_unknown.clone()]
+
+    // 1. Available years & year-months sorted descending (skips gap year 2025, excludes unknown)
+    let years = collect_report_years(lib)
+    assert years.len() == 2
+    assert years[0] == 2026
+    assert years[1] == 2024
+    let yms = collect_report_year_months(lib)
+    assert yms.len() == 3
+    assert yms[0] == 202612
+    assert yms[1] == 202608
+    assert yms[2] == 202405
+
+    // 2. Cross-year New Year's Day (2027-01-01) auto-falls back to 2026 and 2026-12 when 2027 is empty
+    let new_year_clk = native.Clock { year: 2027, month: 1, day: 1 }
+    let (def_y, _) = resolve_report_period(lib, "year", 0, 0, new_year_clk)
+    assert def_y == 2026
+    let (def_my, def_mm) = resolve_report_period(lib, "month", 0, 0, new_year_clk)
+    assert def_my == 2026
+    assert def_mm == 12
+
+    // 3. compute_report_for_period splits cross-year rewatch accurately
+    let rep_2026 = compute_report_for_period(lib, "year", 2026, 12, new_year_clk, [])
+    assert rep_2026.period_title == "2026 年度观影报告"
+    assert rep_2026.total_count == 2
+    assert rep_2026.total_watches == 2
+    let rep_2024 = compute_report_for_period(lib, "year", 2024, 5, new_year_clk, [])
+    assert rep_2024.period_title == "2024 年度观影报告"
+    assert rep_2024.total_count == 2
+    assert rep_2024.total_watches == 2
+    let rep_2026_12 = compute_report_for_period(lib, "month", 2026, 12, new_year_clk, [])
+    assert rep_2026_12.period_title == "2026 年 12 月观影报告"
+    assert rep_2026_12.total_count == 1
+
+    // 4. Interactive period stepping, in-place year/month selector, HardwareBack, and per-period custom picks
+    let init = State { movies_loaded: true, config_loaded: true, movies: lib }
+    let t = native.Test.open<State, Msg>(init, draw, on)
+    t.tap("root/home_layer/home_top/bar/bar_right/btn_report")
+    assert t.app.state.screen is .Report
+    assert !t.has("root/sub_layer/rep_top/period_nav")
+
+    // Switch to Yearly -> auto-selects latest recorded year (2026), steps directly over gap to 2024
+    t.tap("root/sub_layer/rep_top/scope_wrap/scope_seg/rail_items/sc_year")
+    assert t.app.state.report_scope == "year"
+    assert t.app.state.report_year == 2026
+    assert t.has("root/sub_layer/rep_top/period_nav")
+    t.tap("root/sub_layer/rep_top/period_nav/btn_prev_period")
+    assert t.app.state.report_year == 2024
+    t.tap("root/sub_layer/rep_top/period_nav/btn_next_period")
+    assert t.app.state.report_year == 2026
+
+    // Open in-place year selector -> HardwareBack closes selector without leaving Report
+    t.tap("root/sub_layer/rep_top/period_nav/btn_toggle_period")
+    assert t.app.state.report_period_open == true
+    assert t.has("root/sub_layer/rep_top/period_panel")
+    t.emit("movieHost", "hardwareBack", "back")
+    assert t.app.state.report_period_open == false
+    assert t.app.state.screen is .Report
+
+    // Reopen year selector -> pick 2024 -> custom poster pick stored under "2024" isolated from "2026"
+    t.tap("root/sub_layer/rep_top/period_nav/btn_toggle_period")
+    t.tap("root/sub_layer/rep_top/period_panel/py_grid/pyr_0/py_2024")
+    assert t.app.state.report_year == 2024
+    assert t.app.state.report_period_open == false
+
+    t.tap("root/sub_layer/rep_body/rep_scroll/wall_card/w_head/btn_pick")
+    assert t.app.state.screen is .ReportPicker
+    t.tap("root/sub_layer/picker_area/picker_grid/0/pgr/pk_movie_103")
+    t.tap("root/sub_layer/pick_top/p_bar/done")
+    assert current_report_picks_for(t.app.state, 2024, 5, new_year_clk).len() == 1
+    assert current_report_picks_for(t.app.state, 2024, 5, new_year_clk)[0] == "movie_103"
+    assert current_report_picks_for(t.app.state, 2026, 12, new_year_clk).len() == 0
+
+    // Switch to Monthly -> open panel -> browse 2026 -> select Aug (2026-08) -> pick isolated under "2026-08"
+    t.tap("root/sub_layer/rep_top/scope_wrap/scope_seg/rail_items/sc_month")
+    assert t.app.state.report_scope == "month"
+    assert t.app.state.report_year == 2024
+    assert t.app.state.report_month == 5
+
+    t.tap("root/sub_layer/rep_top/period_nav/btn_toggle_period")
+    t.tap("root/sub_layer/rep_top/period_panel/pm_years/pmy_2026")
+    assert t.app.state.report_picker_year == 2026
+    assert t.app.state.report_period_open == true
+    t.tap("root/sub_layer/rep_top/period_panel/pm_grid/pmr_1/pm_2026_8")
+    assert t.app.state.report_year == 2026
+    assert t.app.state.report_month == 8
+    assert t.app.state.report_period_open == false
+
+    // Step forward from 2026-08 -> lands directly on 2026-12 (skips empty Sep-Nov)
+    t.tap("root/sub_layer/rep_top/period_nav/btn_next_period")
+    assert t.app.state.report_year == 2026
+    assert t.app.state.report_month == 12
+
+    // Pick custom poster for 2026-12 -> verify 2024 yearly picks remain untouched
+    t.tap("root/sub_layer/rep_body/rep_scroll/wall_card/w_head/btn_pick")
+    t.tap("root/sub_layer/picker_area/picker_grid/0/pgr/pk_movie_101")
+    t.tap("root/sub_layer/pick_top/p_bar/done")
+    assert current_report_picks_for(t.app.state, 2026, 12, new_year_clk).len() == 1
+    assert current_report_picks_for(t.app.state, 2026, 12, new_year_clk)[0] == "movie_101"
+
+    // Switch back to Year 2024 and verify its custom pick survived intact
+    t.tap("root/sub_layer/rep_top/scope_wrap/scope_seg/rail_items/sc_year")
+    t.tap("root/sub_layer/rep_top/period_nav/btn_prev_period")
+    assert t.app.state.report_year == 2024
+    assert current_report_picks_for(t.app.state, 2024, 5, new_year_clk).len() == 1
+    assert current_report_picks_for(t.app.state, 2024, 5, new_year_clk)[0] == "movie_103"
+
+    // Export 9:16 image while on 2024 Yearly succeeds cleanly
+    t.tap("root/sub_layer/rep_top/r_bar/exp_top")
+    assert t.app.state.exporting_report == true
+    t.reply("movieHost", 200, "Pictures/JustSeen/report-2024.png")
+    assert t.app.state.exporting_report == false
+    assert t.app.state.notice == "已存至相册"
+}

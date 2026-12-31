@@ -36,6 +36,12 @@ pub struct MovieEntry {
 }
 
 @derive(Eq, std.Json)
+pub struct ReportPickEntry {
+    pub period_key: str = ""
+    pub keys: Vec<str> = []
+}
+
+@derive(Eq, std.Json)
 pub struct AppConfig {
     pub api_key: str = ""
     pub proxy_host: str = ""
@@ -43,6 +49,7 @@ pub struct AppConfig {
     pub report_picks_month: Vec<str> = []
     pub report_picks_year: Vec<str> = []
     pub report_picks_all: Vec<str> = []
+    pub report_picks_by_period: Vec<ReportPickEntry> = []
     pub update_last_check_at: i64 = 0
     pub update_last_fail_at: i64 = 0
     pub ignored_update_code: i64 = 0
@@ -227,9 +234,14 @@ pub struct State {
 
     // Report
     pub report_scope: str = "all"
+    pub report_year: i64 = 0
+    pub report_month: i64 = 0
+    pub report_period_open: bool = false
+    pub report_picker_year: i64 = 0
     pub report_picks_month: Vec<str> = []
     pub report_picks_year: Vec<str> = []
     pub report_picks_all: Vec<str> = []
+    pub report_picks_by_period: Vec<ReportPickEntry> = []
     pub picker_query: str = ""
     pub exporting_report: bool = false
     pub report_export_req_id: u64 = 0
@@ -302,6 +314,11 @@ pub enum Msg {
 
     // Report
     SetReportScope(str)
+    StepReportPeriod(i64)
+    ToggleReportPeriodMenu
+    SelectReportPickerYear(i64)
+    SelectReportYear(i64)
+    SelectReportMonth(i64, i64)
     OpenReportPicker
     CloseReportPicker
     EditPickerQuery(str)

@@ -242,6 +242,25 @@ pub fn draw_icon_arrow_right(mut v: native.View<Msg>, key: str, color: native.Co
     }
 }
 
+pub fn draw_icon_chevron_left(mut v: native.View<Msg>, key: str, color: native.Color) {
+    v.svg(key, native.Svg { width: 16.0, height: 16.0, vb_width: 24.0, vb_height: 24.0 }, native.Style { width: 16.0, height: 16.0 }) { v =>
+        v.path("chev", "M 14.5 6.5 L 9.0 12.0 L 14.5 17.5", native.Shape { fill: .None, stroke: .Solid(color), stroke_width: 2.1, stroke_cap: .Round, stroke_join: .Round })
+    }
+}
+
+pub fn draw_icon_chevron_right(mut v: native.View<Msg>, key: str, color: native.Color) {
+    v.svg(key, native.Svg { width: 16.0, height: 16.0, vb_width: 24.0, vb_height: 24.0 }, native.Style { width: 16.0, height: 16.0 }) { v =>
+        v.path("chev", "M 9.5 6.5 L 15.0 12.0 L 9.5 17.5", native.Shape { fill: .None, stroke: .Solid(color), stroke_width: 2.1, stroke_cap: .Round, stroke_join: .Round })
+    }
+}
+
+pub fn draw_icon_chevron_v(mut v: native.View<Msg>, key: str, color: native.Color, up: bool) {
+    let d = if up { "M 7.0 14.5 L 12.0 9.5 L 17.0 14.5" } else { "M 7.0 9.5 L 12.0 14.5 L 17.0 9.5" }
+    v.svg(key, native.Svg { width: 14.0, height: 14.0, vb_width: 24.0, vb_height: 24.0 }, native.Style { width: 14.0, height: 14.0 }) { v =>
+        v.path("chev", d, native.Shape { fill: .None, stroke: .Solid(color), stroke_width: 2.1, stroke_cap: .Round, stroke_join: .Round })
+    }
+}
+
 // Format TMDB rating cleanly to 1 decimal place (e.g. 6.552 -> "6.6", 8.0 -> "8.0")
 pub fn format_rating_1dp(score: f64) -> str {
     if score <= 0.0 { return "—" }

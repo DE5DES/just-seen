@@ -105,24 +105,76 @@ priv fn font_scale_clamped(env: native.Env) -> f32 {
     if env.font_scale > 1.0 { clamp_f32(env.font_scale, 1.0, 1.6) } else { 1.0 }
 }
 
+pub fn active_report_ym(s: State, clock: native.Clock) -> (i64, i64) {
+    resolve_report_period(s.movies, s.report_scope, s.report_year, s.report_month, clock)
+}
+
+pub fn current_report_picks_for(s: State, year: i64, month: i64, clock: native.Clock) -> Vec<str> {
+    if s.report_scope == "all" {
+        return s.report_picks_all.clone()
+    }
+    let pkey = report_period_prefix(s.report_scope, year, month)
+    for entry in s.report_picks_by_period {
+        if entry.period_key == pkey {
+            return entry.keys.clone()
+        }
+    }
+    if s.report_scope == "year" && year == clock.year && s.report_picks_year.len() > 0 {
+        return s.report_picks_year.clone()
+    }
+    if s.report_scope == "month" && year == clock.year && month == clock.month && s.report_picks_month.len() > 0 {
+        return s.report_picks_month.clone()
+    }
+    []
+}
+
 pub fn current_report_picks(s: State) -> Vec<str> {
-    if s.report_scope == "month" {
-        s.report_picks_month.clone()
-    } else if s.report_scope == "year" {
+    if s.report_scope == "all" {
+        return s.report_picks_all.clone()
+    }
+    let pkey = report_period_prefix(s.report_scope, s.report_year, s.report_month)
+    for entry in s.report_picks_by_period {
+        if entry.period_key == pkey {
+            return entry.keys.clone()
+        }
+    }
+    if s.report_scope == "year" {
         s.report_picks_year.clone()
     } else {
-        s.report_picks_all.clone()
+        s.report_picks_month.clone()
     }
 }
 
-priv fn set_current_report_picks(mut s: State, move picks: Vec<str>) {
-    if s.report_scope == "month" {
-        s.report_picks_month = move picks
-    } else if s.report_scope == "year" {
-        s.report_picks_year = move picks
-    } else {
+priv fn set_current_report_picks(mut s: State, clock: native.Clock, move picks: Vec<str>) {
+    if s.report_scope == "all" {
         s.report_picks_all = move picks
+        return
     }
+    let (ry, rm) = active_report_ym(s, clock)
+    let pkey = report_period_prefix(s.report_scope, ry, rm)
+    if picks.len() == 0 {
+        let next_list: Vec<ReportPickEntry> = []
+        for entry in s.report_picks_by_period {
+            if entry.period_key != pkey {
+                next_list.push(entry.clone())
+            }
+        }
+        s.report_picks_by_period = move next_list
+        if s.report_scope == "year" && ry == clock.year {
+            s.report_picks_year = []
+        }
+        if s.report_scope == "month" && ry == clock.year && rm == clock.month {
+            s.report_picks_month = []
+        }
+        return
+    }
+    for i in 0..s.report_picks_by_period.len() {
+        if s.report_picks_by_period[i].period_key == pkey {
+            s.report_picks_by_period[i].keys = move picks
+            return
+        }
+    }
+    s.report_picks_by_period.push(ReportPickEntry { period_key: move pkey, keys: move picks })
 }
 
 priv fn find_pick_order(picks: Vec<str>, key: str) -> u64 {
@@ -143,10 +195,11 @@ priv fn find_movie_by_key(movies: Vec<MovieEntry>, key: str) -> Option<u64> {
 
 pub fn report_picker_indices(s: State, clock: native.Clock) -> Vec<u64> {
     let q = s.picker_query.trim()
+    let (ry, rm) = active_report_ym(s, clock)
     let idx: Vec<u64> = []
     for i in 0..s.movies.len() {
         let m = s.movies[i]
-        if !in_report_scope(m, s.report_scope, clock) { continue }
+        if !in_report_period(m, s.report_scope, ry, rm) { continue }
         if poster_display_uri(m).len() == 0 { continue }
         if q.len() > 0 && !movie_matches_query(m, q) { continue }
         idx.push(i)
@@ -282,7 +335,13 @@ priv fn replace_report_pick_keys(mut s: State, old_key: str, new_key: str) -> bo
     let c1 = replace_key_in_picks(mut s.report_picks_month, old_key, new_key)
     let c2 = replace_key_in_picks(mut s.report_picks_year, old_key, new_key)
     let c3 = replace_key_in_picks(mut s.report_picks_all, old_key, new_key)
-    c1 || c2 || c3
+    let c4 = false
+    for i in 0..s.report_picks_by_period.len() {
+        if replace_key_in_picks(mut s.report_picks_by_period[i].keys, old_key, new_key) {
+            c4 = true
+        }
+    }
+    c1 || c2 || c3 || c4
 }
 
 // Schedule up to 30 silent rating/vote_count refreshes for the active report scope:
@@ -297,6 +356,7 @@ priv fn enqueue_report_refresh(mut s: State, clock: native.Clock, now: i64) {
     s.refresh_fail_streak = 0
     s.refresh_epoch += 1
     let cur_year = clock.year
+    let (ry, rm) = active_report_ym(s, clock)
     let q: Vec<MediaRef> = []
     let cap: u64 = 30
 
@@ -304,7 +364,7 @@ priv fn enqueue_report_refresh(mut s: State, clock: native.Clock, now: i64) {
     for m in s.movies {
         if q.len() >= cap { break }
         if m.tmdb_id <= 0 || m.tmdb_missing || m.tmdb_vote_count > 0 { continue }
-        if !in_report_scope(m, s.report_scope, clock) { continue }
+        if !in_report_period(m, s.report_scope, ry, rm) { continue }
         if m.ratings_updated_at > 0 && now - m.ratings_updated_at < THIRTY_DAYS_MS { continue }
         if !queue_contains(q, m.media_type, m.tmdb_id) {
             q.push(MediaRef { media_type: m.media_type.clone(), tmdb_id: m.tmdb_id })
@@ -314,7 +374,7 @@ priv fn enqueue_report_refresh(mut s: State, clock: native.Clock, now: i64) {
     for m in s.movies {
         if q.len() >= cap { break }
         if m.tmdb_id <= 0 || m.tmdb_missing { continue }
-        if !in_report_scope(m, s.report_scope, clock) { continue }
+        if !in_report_period(m, s.report_scope, ry, rm) { continue }
         let yr = parse_year_i64(m.year)
         let needs_fast = (yr >= cur_year - 1) || m.tmdb_vote_count < 2000
         if !needs_fast { continue }
@@ -328,7 +388,7 @@ priv fn enqueue_report_refresh(mut s: State, clock: native.Clock, now: i64) {
         for m in s.movies {
             if q.len() >= cap { break }
             if m.tmdb_id <= 0 || m.tmdb_missing { continue }
-            if !in_report_scope(m, s.report_scope, clock) { continue }
+            if !in_report_period(m, s.report_scope, ry, rm) { continue }
             if pass == 0 && m.tmdb_rating < 7.5 { continue }
             if m.ratings_updated_at > 0 && now - m.ratings_updated_at < THIRTY_DAYS_MS { continue }
             if !queue_contains(q, m.media_type, m.tmdb_id) {
@@ -448,6 +508,7 @@ priv fn save_config(s: State, mut cmds: native.Cmds<Msg>) {
         report_picks_month: s.report_picks_month.clone()
         report_picks_year: s.report_picks_year.clone()
         report_picks_all: s.report_picks_all.clone()
+        report_picks_by_period: s.report_picks_by_period.clone()
         update_last_check_at: s.update_last_check_at
         update_last_fail_at: s.update_last_fail_at
         ignored_update_code: s.ignored_update_code
@@ -583,6 +644,7 @@ pub fn on(mut s: State, move msg: Msg, mut cmds: native.Cmds<Msg>) {
                 s.report_picks_month = move cfg.report_picks_month
                 s.report_picks_year = move cfg.report_picks_year
                 s.report_picks_all = move cfg.report_picks_all
+                s.report_picks_by_period = move cfg.report_picks_by_period
                 s.update_last_check_at = cfg.update_last_check_at
                 s.update_last_fail_at = cfg.update_last_fail_at
                 s.ignored_update_code = cfg.ignored_update_code
@@ -605,6 +667,7 @@ pub fn on(mut s: State, move msg: Msg, mut cmds: native.Cmds<Msg>) {
             s.rematch_tmdb_id = 0
             s.detail_from_search = false
             s.editor_from_search = false
+            s.report_period_open = false
             s.screen = .Home
         }
         .BackFromSearch => {
@@ -637,6 +700,7 @@ pub fn on(mut s: State, move msg: Msg, mut cmds: native.Cmds<Msg>) {
         .OpenReport => {
             cmds.animate()
             reset_sub_scrub(mut s)
+            s.report_period_open = false
             s.screen = .Report
             clear_notice_now(mut s)
             enqueue_report_refresh(mut s, cmds.clock(), cmds.time())
@@ -665,8 +729,12 @@ pub fn on(mut s: State, move msg: Msg, mut cmds: native.Cmds<Msg>) {
                 .Detail(_, _) => leave_detail_screen(mut s, mut cmds)
                 .Report => {
                     cmds.animate()
-                    reset_sub_scrub(mut s)
-                    s.screen = .Home
+                    if s.report_period_open {
+                        s.report_period_open = false
+                    } else {
+                        reset_sub_scrub(mut s)
+                        s.screen = .Home
+                    }
                 }
                 .ReportPicker => {
                     cmds.animate()
@@ -764,7 +832,98 @@ pub fn on(mut s: State, move msg: Msg, mut cmds: native.Cmds<Msg>) {
 
         // Report
         .SetReportScope(sc) => {
+            cmds.animate()
             s.report_scope = move sc
+            s.report_period_open = false
+            let clk = cmds.clock()
+            if s.report_scope == "year" {
+                if s.report_year <= 0 {
+                    let (ry, _) = resolve_report_period(s.movies, "year", 0, 0, clk)
+                    s.report_year = ry
+                }
+                s.report_picker_year = s.report_year
+            } else if s.report_scope == "month" {
+                if s.report_year <= 0 || s.report_month < 1 || s.report_month > 12 {
+                    let (ry, rm) = resolve_report_period(s.movies, "month", s.report_year, 0, clk)
+                    s.report_year = ry
+                    s.report_month = rm
+                } else {
+                    let yms = collect_report_year_months(s.movies)
+                    let cur_ym = s.report_year * 100 + s.report_month
+                    if yms.len() > 0 && !vec_contains_i64(yms, cur_ym) {
+                        let mo = latest_month_in_year(yms, s.report_year)
+                        if mo > 0 {
+                            s.report_month = mo
+                        }
+                    }
+                }
+                s.report_picker_year = s.report_year
+            }
+            reset_sub_scrub(mut s)
+            cmds.scroll_to_instant("root/sub_layer/rep_body/rep_scroll", 0.0)
+            cmds.haptic(.Select)
+            enqueue_report_refresh(mut s, clk, cmds.time())
+        }
+        .StepReportPeriod(delta) => {
+            let clk = cmds.clock()
+            let (ry, rm) = active_report_ym(s, clk)
+            if s.report_scope == "year" {
+                let years = collect_report_years(s.movies)
+                let target = if delta < 0 { prev_desc_i64(years, ry) } else { next_desc_i64(years, ry) }
+                if target <= 0 { return }
+                s.report_year = target
+                s.report_picker_year = target
+            } else if s.report_scope == "month" {
+                let yms = collect_report_year_months(s.movies)
+                let cur_ym = ry * 100 + rm
+                let target = if delta < 0 { prev_desc_i64(yms, cur_ym) } else { next_desc_i64(yms, cur_ym) }
+                if target <= 0 { return }
+                s.report_year = target / 100
+                s.report_month = target % 100
+                s.report_picker_year = s.report_year
+            } else {
+                return
+            }
+            cmds.animate()
+            s.report_period_open = false
+            reset_sub_scrub(mut s)
+            cmds.scroll_to_instant("root/sub_layer/rep_body/rep_scroll", 0.0)
+            cmds.haptic(.Select)
+            enqueue_report_refresh(mut s, clk, cmds.time())
+        }
+        .ToggleReportPeriodMenu => {
+            cmds.animate()
+            if !s.report_period_open {
+                let (ry, _) = active_report_ym(s, cmds.clock())
+                let avail_years = collect_report_years(s.movies)
+                s.report_picker_year = if avail_years.len() > 0 && !vec_contains_i64(avail_years, ry) { avail_years[0] } else { ry }
+                s.report_period_open = true
+            } else {
+                s.report_period_open = false
+            }
+            cmds.haptic(.Light)
+        }
+        .SelectReportPickerYear(y) => {
+            cmds.animate()
+            s.report_picker_year = y
+            cmds.haptic(.Light)
+        }
+        .SelectReportYear(y) => {
+            cmds.animate()
+            s.report_year = y
+            s.report_picker_year = y
+            s.report_period_open = false
+            reset_sub_scrub(mut s)
+            cmds.scroll_to_instant("root/sub_layer/rep_body/rep_scroll", 0.0)
+            cmds.haptic(.Select)
+            enqueue_report_refresh(mut s, cmds.clock(), cmds.time())
+        }
+        .SelectReportMonth(y, mo) => {
+            cmds.animate()
+            s.report_year = y
+            s.report_month = mo
+            s.report_picker_year = y
+            s.report_period_open = false
             reset_sub_scrub(mut s)
             cmds.scroll_to_instant("root/sub_layer/rep_body/rep_scroll", 0.0)
             cmds.haptic(.Select)
@@ -772,6 +931,7 @@ pub fn on(mut s: State, move msg: Msg, mut cmds: native.Cmds<Msg>) {
         }
         .OpenReportPicker => {
             cmds.animate()
+            s.report_period_open = false
             s.picker_query = ""
             reset_sub_scrub(mut s)
             clear_notice_now(mut s)
@@ -799,14 +959,16 @@ pub fn on(mut s: State, move msg: Msg, mut cmds: native.Cmds<Msg>) {
             cmds.haptic(.Light)
         }
         .ToggleReportPosterPick(key) => {
-            let cur = current_report_picks(s)
+            let clk = cmds.clock()
+            let (ry, rm) = active_report_ym(s, clk)
+            let cur = current_report_picks_for(s, ry, rm, clk)
             let existing = find_pick_order(cur, key)
             if existing > 0 {
                 let next: Vec<str> = []
                 for k in cur {
                     if k != key { next.push(k.clone()) }
                 }
-                set_current_report_picks(mut s, move next)
+                set_current_report_picks(mut s, clk, move next)
                 save_config(s, mut cmds)
                 clear_notice_now(mut s)
                 cmds.haptic(.Light)
@@ -816,14 +978,14 @@ pub fn on(mut s: State, move msg: Msg, mut cmds: native.Cmds<Msg>) {
             } else {
                 let next = cur.clone()
                 next.push(move key)
-                set_current_report_picks(mut s, move next)
+                set_current_report_picks(mut s, clk, move next)
                 save_config(s, mut cmds)
                 clear_notice_now(mut s)
                 cmds.haptic(.Select)
             }
         }
         .ResetReportPosterPicks => {
-            set_current_report_picks(mut s, [])
+            set_current_report_picks(mut s, cmds.clock(), [])
             save_config(s, mut cmds)
             cmds.haptic(.Select)
             show_notice(mut s, mut cmds, "已恢复默认精选", true)
@@ -1759,7 +1921,9 @@ pub fn draw(s: State, mut v: native.View<Msg>) {
         v.call("import_${s.import_req_id}", "movieHost", "importBackup", "[]") { move r => .ImportReply(r.ok, move r.body) }
     }
     if s.exporting_report {
-        let rep = compute_report(s.movies, s.report_scope, v.clock(), current_report_picks(s))
+        let clk = v.clock()
+        let (ry, rm) = active_report_ym(s, clk)
+        let rep = compute_report_for_period(s.movies, s.report_scope, ry, rm, clk, current_report_picks_for(s, ry, rm, clk))
         let payload = native.quoted(std.json.encode(rep))
         v.call("exp_rep_${s.report_export_req_id}", "movieHost", "exportReportImage", "[$payload]") { move r => .ExportReportImageReply(r.ok, move r.body) }
     }
@@ -3038,7 +3202,9 @@ priv fn draw_report(s: State, mut v: native.View<Msg>) {
     let screen_h = if v.env.height > 400.0 { v.env.height } else { 840.0 }
     let fs = font_scale_clamped(v.env)
     let narrow = screen_w < 365.0
-    let rep = compute_report(s.movies, s.report_scope, v.clock(), current_report_picks(s))
+    let clk = v.clock()
+    let (ry, rm) = active_report_ym(s, clk)
+    let rep = compute_report_for_period(s.movies, s.report_scope, ry, rm, clk, current_report_picks_for(s, ry, rm, clk))
 
     // Spring-driven micro-rounded 3-segment rail (5px outer / 3px inner crimson thumb)
     let rail_w = if screen_w - 40.0 > 200.0 { screen_w - 40.0 } else { 320.0 }
@@ -3064,7 +3230,7 @@ priv fn draw_report(s: State, mut v: native.View<Msg>) {
         }
 
         // Micro-Rounded Scope Rail (Month / Year / All)
-        v.col("scope_wrap", native.Style { padding_x: 20.0, padding_top: 4.0, padding_bottom: 10.0 }) { v =>
+        v.col("scope_wrap", native.Style { padding_x: 20.0, padding_top: 4.0, padding_bottom: if s.report_scope == "all" { 10.0 } else { 6.0 } }) { v =>
             v.col("scope_seg", native.Style {
                 height: 38.0
                 padding: 3.0
@@ -3084,15 +3250,187 @@ priv fn draw_report(s: State, mut v: native.View<Msg>) {
                 v.row("rail_items", native.Style { flex: 1.0 }) { v =>
                     v.col("sc_month", native.Style { flex: 1.0, justify: .Center, align: .Center, press_opacity: 0.72 }) { v =>
                         v.on_press(.SetReportScope("month"))
-                        v.text("l", "本月", native.Style { font_size: 13.5, weight: if s.report_scope == "month" { .Bold } else { .Semibold }, color: if s.report_scope == "month" { INK_PRIMARY } else { INK_TERTIARY } })
+                        v.text("l", "月度", native.Style { font_size: 13.5, weight: if s.report_scope == "month" { .Bold } else { .Semibold }, color: if s.report_scope == "month" { INK_PRIMARY } else { INK_TERTIARY } })
                     }
                     v.col("sc_year", native.Style { flex: 1.0, justify: .Center, align: .Center, press_opacity: 0.72 }) { v =>
                         v.on_press(.SetReportScope("year"))
-                        v.text("l", "本年", native.Style { font_size: 13.5, weight: if s.report_scope == "year" { .Bold } else { .Semibold }, color: if s.report_scope == "year" { INK_PRIMARY } else { INK_TERTIARY } })
+                        v.text("l", "年度", native.Style { font_size: 13.5, weight: if s.report_scope == "year" { .Bold } else { .Semibold }, color: if s.report_scope == "year" { INK_PRIMARY } else { INK_TERTIARY } })
                     }
                     v.col("sc_all", native.Style { flex: 1.0, justify: .Center, align: .Center, press_opacity: 0.72 }) { v =>
                         v.on_press(.SetReportScope("all"))
                         v.text("l", "全部", native.Style { font_size: 13.5, weight: if s.report_scope == "all" { .Bold } else { .Semibold }, color: if s.report_scope == "all" { INK_PRIMARY } else { INK_TERTIARY } })
+                    }
+                }
+            }
+        }
+
+        // Compact Period Navigator + In-Place Year/Month Picker (Month & Year scopes only)
+        if s.report_scope != "all" {
+            let avail_years = collect_report_years(s.movies)
+            let avail_yms = if s.report_scope == "month" { collect_report_year_months(s.movies) } else { [] }
+            let has_prev = if s.report_scope == "year" {
+                prev_desc_i64(avail_years, ry) > 0
+            } else {
+                prev_desc_i64(avail_yms, ry * 100 + rm) > 0
+            }
+            let has_next = if s.report_scope == "year" {
+                next_desc_i64(avail_years, ry) > 0
+            } else {
+                next_desc_i64(avail_yms, ry * 100 + rm) > 0
+            }
+            let period_btn_label = if s.report_scope == "year" { "${ry} 年" } else { "${ry} 年 ${rm} 月" }
+
+            v.row("period_nav", native.Style {
+                padding_x: 20.0
+                padding_bottom: 8.0
+                align: .Center
+                justify: .Between
+                gap: 8.0
+            }) { v =>
+                v.col("btn_prev_period", native.Style {
+                    width: 36.0
+                    height: 34.0
+                    radius: R_CTRL
+                    background: BG_WELL
+                    align: .Center
+                    justify: .Center
+                    opacity: if has_prev { 1.0 } else { 0.35 }
+                    press_background: if has_prev { BG_ACTIVE } else { BG_WELL }
+                }) { v =>
+                    if has_prev { v.on_press(.StepReportPeriod(-1)) }
+                    draw_icon_chevron_left(mut v, "ic_p", if has_prev { INK_PRIMARY } else { INK_MUTED })
+                }
+
+                v.row("btn_toggle_period", native.Style {
+                    flex: 1.0
+                    height: 34.0
+                    radius: R_CTRL
+                    background: if s.report_period_open { BG_ACTIVE } else { BG_WELL }
+                    align: .Center
+                    justify: .Center
+                    gap: 6.0
+                    press_background: BG_ACTIVE
+                }) { v =>
+                    v.on_press(.ToggleReportPeriodMenu)
+                    v.text("pl", period_btn_label, native.Style { font_size: 13.5, weight: .Bold, color: INK_PRIMARY, tabular: true })
+                    draw_icon_chevron_v(mut v, "ic_v", INK_TERTIARY, s.report_period_open)
+                }
+
+                v.col("btn_next_period", native.Style {
+                    width: 36.0
+                    height: 34.0
+                    radius: R_CTRL
+                    background: BG_WELL
+                    align: .Center
+                    justify: .Center
+                    opacity: if has_next { 1.0 } else { 0.35 }
+                    press_background: if has_next { BG_ACTIVE } else { BG_WELL }
+                }) { v =>
+                    if has_next { v.on_press(.StepReportPeriod(1)) }
+                    draw_icon_chevron_right(mut v, "ic_n", if has_next { INK_PRIMARY } else { INK_MUTED })
+                }
+            }
+
+            if s.report_period_open {
+                let display_years: Vec<i64> = if avail_years.len() > 0 { avail_years.clone() } else { [ry] }
+                v.col("period_panel", native.Style {
+                    margin_x: 20.0
+                    margin_bottom: 10.0
+                    padding: 12.0
+                    radius: R_CTRL
+                    background: BG_WELL
+                    gap: 10.0
+                }) { v =>
+                    if s.report_scope == "year" {
+                        let yn = display_years.len()
+                        let y_rows = (yn + 3) / 4
+                        v.col("py_grid", native.Style { gap: 6.0 }) { v =>
+                            for r in 0..y_rows {
+                                v.row("pyr_$r", native.Style { gap: 6.0 }) { v =>
+                                    for c in 0..4 {
+                                        let idx = r * 4 + c
+                                        if idx < yn {
+                                            let y_val = display_years[idx]
+                                            let active = y_val == ry
+                                            v.col("py_$y_val", native.Style {
+                                                flex: 1.0
+                                                height: 36.0
+                                                radius: R_INNER
+                                                background: if active { BLOOD_RED } else { BG_PANEL }
+                                                align: .Center
+                                                justify: .Center
+                                                press_background: if active { BLOOD_RED } else { BG_ACTIVE }
+                                            }) { v =>
+                                                v.on_press(.SelectReportYear(y_val))
+                                                v.text("yl", "$y_val", native.Style {
+                                                    font_size: 13.5
+                                                    weight: if active { .Bold } else { .Semibold }
+                                                    color: INK_PRIMARY
+                                                    tabular: true
+                                                })
+                                            }
+                                        } else {
+                                            v.col("pys_${r}_$c", native.Style { flex: 1.0, height: 36.0 }) { v => }
+                                        }
+                                    }
+                                }
+                            }
+                        }
+                    } else {
+                        let picker_y = if s.report_picker_year > 0 { s.report_picker_year } else { ry }
+                        v.strip("pm_years", native.Style { gap: 6.0, align: .Center }, native.ScrollOptions { bars: false }) { v =>
+                            for i in 0..display_years.len() {
+                                let y_val = display_years[i]
+                                let active_y = y_val == picker_y
+                                v.col("pmy_$y_val", native.Style {
+                                    padding_x: 12.0
+                                    padding_y: 6.0
+                                    radius: R_INNER
+                                    background: if active_y { BG_ACTIVE } else { BG_PANEL }
+                                    align: .Center
+                                    justify: .Center
+                                    press_background: BG_ACTIVE
+                                }) { v =>
+                                    v.on_press(.SelectReportPickerYear(y_val))
+                                    v.text("yl", "${y_val}年", native.Style {
+                                        font_size: 13.0
+                                        weight: if active_y { .Heavy } else { .Semibold }
+                                        color: if active_y { INK_PRIMARY } else { INK_TERTIARY }
+                                        tabular: true
+                                    })
+                                }
+                            }
+                        }
+                        v.col("pm_grid", native.Style { gap: 6.0 }) { v =>
+                            for r in 0..3 {
+                                v.row("pmr_$r", native.Style { gap: 6.0 }) { v =>
+                                    for c in 0..4 {
+                                        let m_num = (r * 4 + c + 1).to_i64()
+                                        let has_data = vec_contains_i64(avail_yms, picker_y * 100 + m_num)
+                                        let is_sel = picker_y == ry && m_num == rm
+                                        v.col("pm_${picker_y}_$m_num", native.Style {
+                                            flex: 1.0
+                                            height: 36.0
+                                            radius: R_INNER
+                                            background: if is_sel { BLOOD_RED } else if has_data { BG_PANEL } else { BG_PURE }
+                                            align: .Center
+                                            justify: .Center
+                                            press_background: if is_sel { BLOOD_RED } else if has_data { BG_ACTIVE } else { BG_PURE }
+                                        }) { v =>
+                                            if has_data || is_sel {
+                                                v.on_press(.SelectReportMonth(picker_y, m_num))
+                                            }
+                                            v.text("ml", "${m_num}月", native.Style {
+                                                font_size: 13.0
+                                                weight: if is_sel { .Bold } else if has_data { .Semibold } else { .Medium }
+                                                color: if is_sel { INK_PRIMARY } else if has_data { INK_PRIMARY } else { INK_MUTED }
+                                                tabular: true
+                                            })
+                                        }
+                                    }
+                                }
+                            }
+                        }
                     }
                 }
             }
@@ -3269,8 +3607,10 @@ priv fn draw_report_picker(s: State, mut v: native.View<Msg>) {
     let bottom = v.env.bottom + 24.0
     let screen_w = if v.env.width > 200.0 { v.env.width } else { 390.0 }
     let narrow = screen_w < 365.0
-    let picks = current_report_picks(s)
-    let candidates = report_picker_indices(s, v.clock())
+    let clk = v.clock()
+    let (ry, rm) = active_report_ym(s, clk)
+    let picks = current_report_picks_for(s, ry, rm, clk)
+    let candidates = report_picker_indices(s, clk)
 
     v.col("pick_top", native.Style { padding_top: top, background: BG_PURE }) { v =>
         v.row("p_bar", native.Style { height: 46.0, padding_x: 12.0, align: .Center, justify: .Between }) { v =>

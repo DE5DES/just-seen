@@ -91,19 +91,174 @@ priv fn estimated_minutes(m: MovieEntry) -> i64 {
     if m.runtime > 0 { m.runtime } else { 0 }
 }
 
-pub fn report_scope_prefix(scope: str, clock: native.Clock) -> str {
-    let m_str = if clock.month < 10 { "0${clock.month}" } else { "${clock.month}" }
+pub fn format_two_digit(n: i64) -> str {
+    if n < 10 { "0$n" } else { "$n" }
+}
+
+priv fn parse_date_ym(date: str) -> (i64, i64) {
+    if date.len() < 7 { return (0, 0) }
+    let y0 = date.byte(0)
+    let y1 = date.byte(1)
+    let y2 = date.byte(2)
+    let y3 = date.byte(3)
+    let dash = date.byte(4)
+    let m0 = date.byte(5)
+    let m1 = date.byte(6)
+    if dash != '-' { return (0, 0) }
+    if !(y0 >= '0' && y0 <= '9' && y1 >= '0' && y1 <= '9' && y2 >= '0' && y2 <= '9' && y3 >= '0' && y3 <= '9') {
+        return (0, 0)
+    }
+    if !(m0 >= '0' && m0 <= '9' && m1 >= '0' && m1 <= '9') {
+        return (0, 0)
+    }
+    let y = (y0 - '0').to_i64() * 1000 + (y1 - '0').to_i64() * 100 + (y2 - '0').to_i64() * 10 + (y3 - '0').to_i64()
+    let m = (m0 - '0').to_i64() * 10 + (m1 - '0').to_i64()
+    if y < 1900 || y > 2999 || m < 1 || m > 12 { return (0, 0) }
+    (y, m)
+}
+
+priv fn insert_unique_desc_i64(mut list: Vec<i64>, val: i64) {
+    if val <= 0 { return }
+    for item in list {
+        if item == val { return }
+    }
+    list.push(val)
+    let j = list.len() - 1
+    while j > 0 && list[j] > list[j - 1] {
+        let tmp = list[j]
+        list[j] = list[j - 1]
+        list[j - 1] = tmp
+        j -= 1
+    }
+}
+
+pub fn vec_contains_i64(list: Vec<i64>, target: i64) -> bool {
+    for item in list {
+        if item == target { return true }
+    }
+    false
+}
+
+pub fn collect_report_years(movies: Vec<MovieEntry>) -> Vec<i64> {
+    let out: Vec<i64> = []
+    for m in movies {
+        if m.logs.len() > 0 {
+            for log in m.logs {
+                if !log.date_unknown {
+                    let (y, _) = parse_date_ym(log.watched_date)
+                    if y > 0 { insert_unique_desc_i64(mut out, y) }
+                }
+            }
+        } else if !m.date_unknown {
+            let (y, _) = parse_date_ym(m.watched_date)
+            if y > 0 { insert_unique_desc_i64(mut out, y) }
+        }
+    }
+    out
+}
+
+pub fn collect_report_year_months(movies: Vec<MovieEntry>) -> Vec<i64> {
+    let out: Vec<i64> = []
+    for m in movies {
+        if m.logs.len() > 0 {
+            for log in m.logs {
+                if !log.date_unknown {
+                    let (y, mo) = parse_date_ym(log.watched_date)
+                    if y > 0 && mo > 0 { insert_unique_desc_i64(mut out, y * 100 + mo) }
+                }
+            }
+        } else if !m.date_unknown {
+            let (y, mo) = parse_date_ym(m.watched_date)
+            if y > 0 && mo > 0 { insert_unique_desc_i64(mut out, y * 100 + mo) }
+        }
+    }
+    out
+}
+
+pub fn prev_desc_i64(list: Vec<i64>, cur: i64) -> i64 {
+    // Largest value strictly less than cur (list is sorted descending)
+    for item in list {
+        if item < cur { return item }
+    }
+    0
+}
+
+pub fn next_desc_i64(list: Vec<i64>, cur: i64) -> i64 {
+    // Smallest value strictly greater than cur (list is sorted descending)
+    let best: i64 = 0
+    for item in list {
+        if item > cur {
+            best = item
+        } else {
+            break
+        }
+    }
+    best
+}
+
+pub fn latest_month_in_year(yms: Vec<i64>, year: i64) -> i64 {
+    for ym in yms {
+        if ym / 100 == year { return ym % 100 }
+    }
+    0
+}
+
+pub fn resolve_report_period(movies: Vec<MovieEntry>, scope: str, req_year: i64, req_month: i64, clock: native.Clock) -> (i64, i64) {
+    if scope == "year" {
+        if req_year > 0 {
+            let mo = if req_month >= 1 && req_month <= 12 { req_month } else { clock.month }
+            return (req_year, mo)
+        }
+        let years = collect_report_years(movies)
+        if vec_contains_i64(years, clock.year) {
+            return (clock.year, clock.month)
+        }
+        if years.len() > 0 {
+            return (years[0], clock.month)
+        }
+        return (clock.year, clock.month)
+    }
     if scope == "month" {
-        "${clock.year}-$m_str"
+        if req_year > 0 && req_month >= 1 && req_month <= 12 {
+            return (req_year, req_month)
+        }
+        let yms = collect_report_year_months(movies)
+        if req_year > 0 {
+            let mo = latest_month_in_year(yms, req_year)
+            if mo > 0 { return (req_year, mo) }
+        }
+        let cur_ym = clock.year * 100 + clock.month
+        if vec_contains_i64(yms, cur_ym) {
+            return (clock.year, clock.month)
+        }
+        if yms.len() > 0 {
+            return (yms[0] / 100, yms[0] % 100)
+        }
+        return (clock.year, clock.month)
+    }
+    (clock.year, clock.month)
+}
+
+pub fn report_period_prefix(scope: str, year: i64, month: i64) -> str {
+    if scope == "month" {
+        "$year-${format_two_digit(month)}"
     } else if scope == "year" {
-        "${clock.year}"
+        "$year"
     } else {
         ""
     }
 }
 
+pub fn report_scope_prefix(scope: str, clock: native.Clock) -> str {
+    report_period_prefix(scope, clock.year, clock.month)
+}
+
+pub fn in_report_period(m: MovieEntry, scope: str, year: i64, month: i64) -> bool {
+    watches_in_prefix(m, report_period_prefix(scope, year, month)) > 0
+}
+
 pub fn in_report_scope(m: MovieEntry, scope: str, clock: native.Clock) -> bool {
-    watches_in_prefix(m, report_scope_prefix(scope, clock)) > 0
+    in_report_period(m, scope, clock.year, clock.month)
 }
 
 priv struct PosterCandidate {
@@ -195,12 +350,16 @@ priv fn count_str_in(list: Vec<str>, target: str) -> u64 {
 }
 
 pub fn compute_report(movies: Vec<MovieEntry>, scope: str, clock: native.Clock, custom_keys: Vec<str>) -> ReportSummary {
+    compute_report_for_period(movies, scope, clock.year, clock.month, clock, custom_keys)
+}
+
+pub fn compute_report_for_period(movies: Vec<MovieEntry>, scope: str, year: i64, month: i64, clock: native.Clock, custom_keys: Vec<str>) -> ReportSummary {
     let today = format_today(clock)
-    let prefix = report_scope_prefix(scope, clock)
+    let prefix = report_period_prefix(scope, year, month)
     let period_title = if scope == "month" {
-        "${clock.year} 年 ${clock.month} 月观影报告"
+        "${year} 年 ${month} 月观影报告"
     } else if scope == "year" {
-        "${clock.year} 年度观影报告"
+        "${year} 年度观影报告"
     } else {
         "全部观影报告"
     }

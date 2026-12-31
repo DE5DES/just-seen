@@ -3,6 +3,13 @@
 All notable changes to **Just Seen** are documented in this file.  
 This project uses UTC Calendar Versioning (`YYYY.MM.DD-HHMMZ`).
 
+## [2026.12.31-1652Z]
+
+### Added
+- **Selectable Historical Month & Year Watch Reports**: Renamed the Report scope tabs from `本月 / 本年 / 全部` to `月度 / 年度 / 全部`, and added a compact single-row period navigator (`< 2026 年 >` / `< 2026 年 12 月 >`) beneath the scope rail. Arrow buttons step directly across recorded periods (skipping empty spans), and tapping the period label expands an in-place micro-rounded selector (4-column year grid for Year; horizontal year strip + 4×3 month grid with empty months dimmed for Month). Pressing Android hardware back collapses the open selector before leaving the screen.
+- **Automatic Cross-Year / New-Month Fallback**: When the current calendar year or month has no watch records yet (e.g., right after New Year's), the Report automatically opens on the latest recorded year/month instead of an empty summary.
+- **Per-Period Custom Featured Poster Picks**: Custom poster selections on the Report screen are now persisted independently per period key (`YYYY` / `YYYY-MM` / `all`), with backward compatibility for legacy single-slot picks, and stay synchronized across the in-app report, poster picker candidates, silent rating refresh, and 9:16 PNG export.
+
 ## [2026.12.30-1448Z]
 
 ### Changed
