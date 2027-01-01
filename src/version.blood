@@ -1,4 +1,0 @@
-namespace app
-
-pub const APP_VERSION: str = "2026.12.31-1652Z"
-pub const APP_VERSION_CODE: i64 = 29978932

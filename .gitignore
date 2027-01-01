@@ -1,18 +1,14 @@
-node_modules/
+# Gradle & Kotlin build caches
+.gradle/
+.kotlin/
+build/
+app/build/
+captures/
 
-# Expo
-.expo/
-dist/
-expo-env.d.ts
-
-# Blood
-.blood/
-.blood-native/
-workspace.blood
-
-# Generated native projects (reproduced via `npx expo prebuild`)
-/ios
-/android
+# IDE & local environment
+.idea/
+*.iml
+local.properties
 
 # Signing keys & local secrets
 *.keystore
@@ -30,4 +26,3 @@ keystore.properties
 *.aab
 
 .DS_Store
-npm-debug.*

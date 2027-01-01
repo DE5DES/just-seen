@@ -1,0 +1,282 @@
+package com.de5des.justseen.ui.screens
+
+import androidx.compose.foundation.background
+import androidx.compose.foundation.horizontalScroll
+import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.WindowInsets
+import androidx.compose.foundation.layout.asPaddingValues
+import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.ime
+import androidx.compose.foundation.layout.navigationBars
+import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.statusBars
+import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.verticalScroll
+import androidx.compose.runtime.Composable
+import androidx.compose.runtime.remember
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
+import androidx.compose.ui.text.TextStyle
+import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextAlign
+import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.sp
+import com.de5des.justseen.domain.joinTags
+import com.de5des.justseen.domain.posterDisplayUri
+import com.de5des.justseen.ui.AppUiState
+import com.de5des.justseen.ui.JustSeenViewModel
+import com.de5des.justseen.ui.components.BackIconButton
+import com.de5des.justseen.ui.components.ColumnFastScrubber
+import com.de5des.justseen.ui.components.ConcreteTextField
+import com.de5des.justseen.ui.components.DualConcreteToggle
+import com.de5des.justseen.ui.components.FilterChip
+import com.de5des.justseen.ui.components.InsetRule
+import com.de5des.justseen.ui.components.JsText
+import com.de5des.justseen.ui.components.PosterImage
+import com.de5des.justseen.ui.components.SolidConcreteButton
+import com.de5des.justseen.ui.components.SolidRedButton
+import com.de5des.justseen.ui.theme.JsColors
+import com.de5des.justseen.ui.theme.JsRadii
+import com.de5des.justseen.ui.theme.JsType
+import kotlin.math.max
+
+@Composable
+fun EditorScreen(
+    state: AppUiState,
+    vm: JustSeenViewModel,
+) {
+    val topInset = WindowInsets.statusBars.asPaddingValues().calculateTopPadding() + 8.dp
+    val navBottom = WindowInsets.navigationBars.asPaddingValues().calculateBottomPadding()
+    val imeBottom = WindowInsets.ime.asPaddingValues().calculateBottomPadding()
+    val bottomPad = max(navBottom.value, imeBottom.value).dp + 34.dp
+
+    val m = state.draft.movie
+    val uri = remember(m.localPosterUri, m.posterPath) { posterDisplayUri(m) }
+    val modeTitle = when {
+        state.draft.isRewatch -> if (m.mediaType == "tv") "记一季" else "再刷"
+        state.draft.isEditing -> "改记录"
+        else -> "记看过"
+    }
+    val scrollState = rememberScrollState()
+
+    Column(
+        modifier = Modifier
+            .fillMaxSize()
+            .background(JsColors.BgPure),
+    ) {
+        Column(
+            modifier = Modifier
+                .fillMaxWidth()
+                .background(JsColors.BgPure)
+                .padding(top = topInset),
+        ) {
+            Row(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .height(46.dp)
+                    .padding(horizontal = 12.dp),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(6.dp),
+            ) {
+                BackIconButton(onClick = vm::backFromEditor)
+                JsText(text = modeTitle, style = JsType.H2, modifier = Modifier.weight(1f))
+            }
+            InsetRule()
+        }
+
+        Box(
+            modifier = Modifier
+                .weight(1f)
+                .fillMaxWidth()
+                .background(JsColors.BgPure),
+        ) {
+            Column(
+                modifier = Modifier
+                    .fillMaxSize()
+                    .verticalScroll(scrollState)
+                    .padding(start = 20.dp, end = 20.dp, top = 18.dp, bottom = bottomPad),
+                verticalArrangement = Arrangement.spacedBy(22.dp),
+            ) {
+                // Movie Snapshot Header
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.spacedBy(16.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                ) {
+                    if (uri.isNotEmpty()) {
+                        Box(
+                            modifier = Modifier
+                                .width(64.dp)
+                                .height(96.dp)
+                                .clip(JsRadii.PosterShape)
+                                .background(JsColors.BgWell),
+                        ) {
+                            PosterImage(uri = uri, contentDescription = m.title, modifier = Modifier.fillMaxSize())
+                        }
+                    }
+                    Column(
+                        modifier = Modifier.weight(1f),
+                        verticalArrangement = Arrangement.spacedBy(6.dp),
+                    ) {
+                        JsText(text = m.title, style = JsType.H2, maxLines = 2)
+                        if (m.originalTitle.isNotEmpty() && m.originalTitle != m.title) {
+                            JsText(text = m.originalTitle, style = JsType.Sub, maxLines = 1)
+                        }
+                        val rtTxt = when {
+                            m.mediaType == "tv" && m.seasons > 0L -> " · ${m.seasons}季 ${m.episodes}集"
+                            m.runtime > 0L -> " · ${m.runtime}分钟"
+                            else -> ""
+                        }
+                        val dirTxt = if (m.director.isNotEmpty()) " · ${m.director}" else ""
+                        JsText(text = "${m.year}$rtTxt$dirTxt", style = JsType.Sub, maxLines = 1)
+                        if (m.genres.isNotEmpty()) {
+                            JsText(text = joinTags(m.genres), style = JsType.Micro, maxLines = 1)
+                        }
+                    }
+                }
+
+                // Optional Season / Arc Label for TV Series
+                if (m.mediaType == "tv") {
+                    Column(
+                        modifier = Modifier.fillMaxWidth(),
+                        verticalArrangement = Arrangement.spacedBy(12.dp),
+                    ) {
+                        Box(modifier = Modifier.fillMaxWidth().height(1.dp).background(JsColors.LineHair))
+                        JsText(
+                            text = "季 / 篇名（可选）",
+                            style = JsType.Label,
+                            modifier = Modifier.padding(top = 6.dp),
+                        )
+                        Row(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .horizontalScroll(rememberScrollState()),
+                            horizontalArrangement = Arrangement.spacedBy(7.dp),
+                        ) {
+                            val maxS = if (m.seasons in 1L..11L) m.seasons.toInt() else 6
+                            for (i in 1..maxS) {
+                                val lbl = "第 $i 季"
+                                FilterChip(
+                                    text = lbl,
+                                    active = state.draft.seasonLabel == lbl,
+                                    onClick = { vm.editDraftSeason(lbl) },
+                                )
+                            }
+                            FilterChip(
+                                text = "特别篇",
+                                active = state.draft.seasonLabel == "特别篇",
+                                onClick = { vm.editDraftSeason("特别篇") },
+                            )
+                        }
+                        ConcreteTextField(
+                            value = state.draft.seasonLabel,
+                            onValueChange = vm::editDraftSeason,
+                            placeholder = "例如：第 1 季、特别篇（可留空）",
+                            modifier = Modifier.fillMaxWidth(),
+                        )
+                    }
+                }
+
+                // Date Mode Selector
+                Column(
+                    modifier = Modifier.fillMaxWidth(),
+                    verticalArrangement = Arrangement.spacedBy(12.dp),
+                ) {
+                    Box(modifier = Modifier.fillMaxWidth().height(1.dp).background(JsColors.LineHair))
+                    JsText(
+                        text = "观影日期",
+                        style = JsType.Label,
+                        modifier = Modifier.padding(top = 6.dp),
+                    )
+                    DualConcreteToggle(
+                        leftLabel = "具体日期",
+                        rightLabel = "未知日期",
+                        rightActive = state.draft.dateUnknown,
+                        onSelectLeft = { vm.setDraftDateUnknown(false) },
+                        onSelectRight = { vm.setDraftDateUnknown(true) },
+                    )
+
+                    if (state.draft.dateUnknown) {
+                        JsText(
+                            text = "忘记具体哪天看的就选这一项，会归档在时间轴末尾。",
+                            style = JsType.Sub,
+                        )
+                    } else {
+                        Row(
+                            modifier = Modifier.fillMaxWidth(),
+                            horizontalArrangement = Arrangement.spacedBy(8.dp),
+                            verticalAlignment = Alignment.CenterVertically,
+                        ) {
+                            ConcreteTextField(
+                                value = state.draft.watchedDate,
+                                onValueChange = vm::editDraftDate,
+                                placeholder = "YYYY-MM-DD",
+                                mono = true,
+                                modifier = Modifier.weight(1f),
+                            )
+                            SolidConcreteButton(
+                                text = "今天",
+                                onClick = vm::setDraftToday,
+                            )
+                        }
+                    }
+                }
+
+                SolidRedButton(
+                    text = "保存记录",
+                    onClick = vm::saveDraft,
+                    modifier = Modifier.fillMaxWidth(),
+                )
+
+                if (state.draft.isEditing) {
+                    Column(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .padding(top = 4.dp),
+                        verticalArrangement = Arrangement.spacedBy(10.dp),
+                    ) {
+                        if (m.tmdbMissing) {
+                            Box(
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .clip(JsRadii.CtrlShape)
+                                    .background(JsColors.BloodRedDark)
+                                    .padding(13.dp),
+                            ) {
+                                JsText(
+                                    text = "原 TMDB 条目已失效，重新匹配可同步最新口碑且保留观影记录",
+                                    style = TextStyle(
+                                        fontSize = 12.5.sp,
+                                        lineHeight = 19.sp,
+                                        fontWeight = FontWeight.SemiBold,
+                                        color = JsColors.BloodRedInk,
+                                        textAlign = TextAlign.Center,
+                                    ),
+                                    modifier = Modifier.fillMaxWidth(),
+                                )
+                            }
+                        }
+                        SolidConcreteButton(
+                            text = "重新匹配 TMDB 资料",
+                            onClick = { vm.startRematch(m.mediaType, m.tmdbId) },
+                            modifier = Modifier.fillMaxWidth(),
+                        )
+                    }
+                }
+            }
+
+            ColumnFastScrubber(
+                scrollState = scrollState,
+                bottomInset = navBottom,
+                onHapticLight = vm::hapticLight,
+            )
+        }
+    }
+}

@@ -3,6 +3,17 @@
 All notable changes to **Just Seen** are documented in this file.  
 This project uses UTC Calendar Versioning (`YYYY.MM.DD-HHMMZ`).
 
+## [2027.01.01-1753Z]
+
+### Changed
+- **Pure Native Kotlin + Jetpack Compose Rewrite**: Completely rewrote Just Seen from Blood / Expo / React Native to pure native Android **Kotlin + Jetpack Compose** (built directly on `compose.foundation` with zero Material3 or JS/RN runtime overhead; Gradle 9.4.1 / AGP 9.2.1 / Kotlin 2.2.10 / Compose BOM 2025.05.00 / OkHttp 4.12 / Coil 2.7 / kotlinx.serialization 1.8).
+- **96% Smaller Release APK (~1.4 MB)**: Shrunk the signed `arm64-v8a` Release APK from **36 MB** down to **1.4 MB** via R8 code/resource shrinking and pure native rendering, with fast cold startup and smooth high-refresh scrolling across large libraries.
+- **Full 1:1 Aesthetic & Feature Parity**: Preserved the complete "Frameless Black Concrete" design system (`DESIGN.md`) across all 7 screens — symmetric centered Home masthead with 3-column poster wall & timeline views, adaptive auto-hiding right-edge fast scrubber, unified local + TMDB search, original-language HD poster picker & local disk cache, Detail & Editor with in-place TMDB rematch, selectable historical `月度 / 年度 / 全部` watch reports with 4-dimension Bayesian featured posters & native 1080×1920 Canvas PNG export, zero-rate-limit GitHub update check, and JSON `BackupBundle v2` import/export.
+- **Broader Android Compatibility**: Lowered `minSdk` from 28 (Android 9) to **26 (Android 8.0)**.
+
+### Added
+- **Automatic Lossless In-Place Migration**: Signed with the exact same release certificate so existing users can install directly over previous releases. On first launch, the app automatically detects and migrates legacy `blood-native.json` watch records, per-period featured poster picks, TMDB API key / proxy config, and local `posters/` cache into atomic native JSON storage (`justseen_library.json` / `justseen_config.json`), keeping the legacy file untouched as a read-only backup.
+
 ## [2026.12.31-1652Z]
 
 ### Added
