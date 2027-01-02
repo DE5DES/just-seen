@@ -3,6 +3,8 @@ package com.de5des.justseen.ui.screens
 import androidx.compose.animation.AnimatedContent
 import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.core.Animatable
+import androidx.compose.animation.core.Spring
+import androidx.compose.animation.core.spring
 import androidx.compose.animation.core.tween
 import androidx.compose.animation.expandVertically
 import androidx.compose.animation.fadeIn
@@ -45,7 +47,7 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
-import androidx.compose.runtime.mutableIntStateOf
+import androidx.compose.runtime.mutableFloatStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
@@ -354,9 +356,10 @@ fun HomeScreen(
                 AnimatedContent(
                     targetState = chrome.viewMode == "grid",
                     transitionSpec = {
-                        val dur = if (reducedMotion) JsMotion.DUR_REDUCED_FADE else JsMotion.DUR_FAST
-                        fadeIn(tween(durationMillis = dur, easing = JsMotion.EaseOut)) togetherWith
-                            fadeOut(tween(durationMillis = dur, easing = JsMotion.EaseOut))
+                        val enterMs = if (reducedMotion) JsMotion.DUR_REDUCED_FADE else JsMotion.DUR_NAV_ENTER
+                        val exitMs = if (reducedMotion) JsMotion.DUR_REDUCED_FADE else JsMotion.DUR_NAV_EXIT
+                        (fadeIn(tween(durationMillis = enterMs, easing = JsMotion.EaseOut)) togetherWith
+                            fadeOut(tween(durationMillis = exitMs, easing = JsMotion.EaseOut))) using null
                     },
                     modifier = Modifier
                         .weight(1f)
@@ -493,22 +496,33 @@ private fun HomeFilterTabRow(
     val density = LocalDensity.current
     val barHalfWidthPx = with(density) { 8.dp.toPx() }
     val tabCenters = remember { FloatArray(3) }
-    var layoutVersion by remember { mutableIntStateOf(0) }
-    var lastAnimatedIdx by remember { mutableIntStateOf(-1) }
+    var activeCenterX by remember { mutableFloatStateOf(0f) }
+    var initialized by remember { mutableStateOf(false) }
     val indicatorCenterX = remember { Animatable(0f) }
 
-    LaunchedEffect(activeIdx, layoutVersion, reducedMotion) {
-        val target = tabCenters[activeIdx]
+    val measuredTarget = tabCenters[activeIdx]
+    if (measuredTarget > 0f && kotlin.math.abs(activeCenterX - measuredTarget) > 0.5f) {
+        activeCenterX = measuredTarget
+    }
+
+    LaunchedEffect(activeIdx, activeCenterX, reducedMotion) {
+        val target = if (activeCenterX > 0f) activeCenterX else tabCenters[activeIdx]
         if (target <= 0f) return@LaunchedEffect
-        if (reducedMotion || lastAnimatedIdx < 0 || lastAnimatedIdx == activeIdx) {
+        if (!initialized || reducedMotion) {
+            indicatorCenterX.snapTo(target)
+            initialized = true
+        } else if (!indicatorCenterX.isRunning && kotlin.math.abs(indicatorCenterX.value - target) <= 2f) {
             indicatorCenterX.snapTo(target)
         } else {
             indicatorCenterX.animateTo(
                 targetValue = target,
-                animationSpec = JsMotion.springSnappy(),
+                animationSpec = spring(
+                    dampingRatio = Spring.DampingRatioNoBouncy,
+                    stiffness = 520f,
+                    visibilityThreshold = 0.5f,
+                ),
             )
         }
-        lastAnimatedIdx = activeIdx
     }
 
     Box(
@@ -529,7 +543,7 @@ private fun HomeFilterTabRow(
                 onPlacedCenterX = { cx ->
                     if (kotlin.math.abs(tabCenters[0] - cx) > 0.5f) {
                         tabCenters[0] = cx
-                        layoutVersion++
+                        if (activeIdx == 0) activeCenterX = cx
                     }
                 },
                 onClick = { onSelectMedia("全部") },
@@ -542,7 +556,7 @@ private fun HomeFilterTabRow(
                 onPlacedCenterX = { cx ->
                     if (kotlin.math.abs(tabCenters[1] - cx) > 0.5f) {
                         tabCenters[1] = cx
-                        layoutVersion++
+                        if (activeIdx == 1) activeCenterX = cx
                     }
                 },
                 onClick = { onSelectMedia("电影") },
@@ -555,7 +569,7 @@ private fun HomeFilterTabRow(
                 onPlacedCenterX = { cx ->
                     if (kotlin.math.abs(tabCenters[2] - cx) > 0.5f) {
                         tabCenters[2] = cx
-                        layoutVersion++
+                        if (activeIdx == 2) activeCenterX = cx
                     }
                 },
                 onClick = { onSelectMedia("剧集") },

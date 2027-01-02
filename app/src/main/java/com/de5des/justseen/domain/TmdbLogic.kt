@@ -87,6 +87,36 @@ private fun normPosterLang(origLang: String): String {
     return if (l == "cn" || l == "yue" || l == "zh-cn" || l == "zh-tw" || l == "zh-hk") "zh" else l
 }
 
+/**
+ * Builds the TMDB `include_image_language` query parameter so `append_to_response=images`
+ * and `/images` never strip original-country or textless posters when `language=zh-CN` is set.
+ */
+fun buildIncludeImageLanguage(origLang: String): String {
+    val ordered = LinkedHashSet<String>(5)
+    val raw = toAsciiLower(origLang.trim())
+    if (raw.isNotEmpty() && raw.all { it in 'a'..'z' || it == '-' }) {
+        ordered.add(raw)
+        val norm = normPosterLang(raw)
+        if (norm.isNotEmpty()) ordered.add(norm)
+    }
+    ordered.add("en")
+    ordered.add("zh")
+    ordered.add("null")
+    return ordered.joinToString(",")
+}
+
+/**
+ * Returns true when [origLang] (or its normalized poster language) is already included in
+ * [includeImageLanguages]. Used as a safety check in case search results lacked `original_language`.
+ */
+fun isPosterLanguageCovered(includeImageLanguages: String, origLang: String): Boolean {
+    val raw = toAsciiLower(origLang.trim())
+    if (raw.isEmpty()) return true
+    val norm = normPosterLang(raw)
+    val parts = includeImageLanguages.split(',')
+    return raw in parts || (norm.isNotEmpty() && norm in parts)
+}
+
 private fun posterQualityScore(item: TmdbImageItem): Double =
     if (item.width in 1L..999L) item.voteAverage - LOWRES_PENALTY else item.voteAverage
 

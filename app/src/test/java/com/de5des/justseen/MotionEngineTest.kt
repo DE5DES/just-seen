@@ -55,10 +55,10 @@ class MotionEngineTest {
         assertEquals(110, JsMotion.DUR_PRESS)
         assertEquals(160, JsMotion.DUR_FAST)
         assertEquals(220, JsMotion.DUR_STD)
-        assertEquals(260, JsMotion.DUR_NAV_ENTER)
-        assertEquals(210, JsMotion.DUR_NAV_EXIT)
+        assertEquals(150, JsMotion.DUR_NAV_ENTER)
+        assertEquals(120, JsMotion.DUR_NAV_EXIT)
         assertTrue("Pop exit should be faster than push enter", JsMotion.DUR_NAV_EXIT < JsMotion.DUR_NAV_ENTER)
-        assertTrue("All routine UI durations stay <= 260ms", JsMotion.DUR_NAV_ENTER <= 260)
+        assertTrue("All routine UI durations stay <= 220ms", JsMotion.DUR_NAV_ENTER <= 220)
 
         val snappy = JsMotion.springSnappy<Float>()
         val press = JsMotion.springPress<Float>()

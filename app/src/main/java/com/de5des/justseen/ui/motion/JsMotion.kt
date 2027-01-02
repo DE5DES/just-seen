@@ -20,9 +20,8 @@ import androidx.compose.ui.graphics.graphicsLayer
 
 /**
  * Unified physical motion tokens and springs for Just Seen.
- * Built on Emil Kowalski's strong ease-out curves and Apple Fluid Interfaces springs:
- * critically damped by default (no overshoot), subtle bounce reserved for momentum rails,
- * and first-class Reduced Motion degradation.
+ * Built on restrained ease-out curves and critically damped springs:
+ * silent uniform page dissolves, crisp tactile micro-feedback, and first-class Reduced Motion support.
  */
 object JsMotion {
     // Strong ease curves (never use weak default ease or ease-in for UI)
@@ -30,21 +29,21 @@ object JsMotion {
     val EaseInOut = CubicBezierEasing(0.77f, 0.0f, 0.175f, 1.0f)
     val EaseDrawer = CubicBezierEasing(0.32f, 0.72f, 0.0f, 1.0f)
 
-    // Duration scale (all routine UI motion strictly <= 260ms; pop slightly faster than push)
+    // Duration scale (silent instant-feel page dissolves; pop slightly faster than push)
     const val DUR_PRESS = 110
     const val DUR_FAST = 160
     const val DUR_STD = 220
-    const val DUR_NAV_ENTER = 260
-    const val DUR_NAV_EXIT = 210
-    const val DUR_REDUCED_FADE = 120
+    const val DUR_NAV_ENTER = 150
+    const val DUR_NAV_EXIT = 120
+    const val DUR_REDUCED_FADE = 100
 
-    // Predictive back visual bounds (aligned with standard 12% pop translation for seamless handoff)
+    // Predictive back visual bounds (aligned with restrained hand-tracking)
     const val BACK_MAX_TRANSLATION_FRACTION = 0.14f
     const val BACK_ENGAGE_THRESHOLD = 0.04f
     const val BACK_HOME_MIN_SCALE = 0.96f
     const val BACK_HOME_MAX_DIM_ALPHA = 0.32f
 
-    // Apple-style physics springs
+    // Critically damped physics springs
     fun <T> springSnappy(): SpringSpec<T> = spring(
         dampingRatio = Spring.DampingRatioNoBouncy,
         stiffness = 520f,
@@ -96,7 +95,7 @@ fun isSystemReducedMotion(context: Context): Boolean = runCatching {
 /**
  * Layered visual state driven 1:1 by predictive back gesture progress in [0f, 1f].
  *
- * @property translationFraction Top page horizontal shift fraction of viewport width (0f..0.28f; 0f when reducedMotion).
+ * @property translationFraction Top page horizontal shift fraction of viewport width (0f..0.14f; 0f when reducedMotion).
  * @property alpha Top page opacity (1f..0f).
  * @property scale Underlying HomeScreen scale (0.96f..1f; 1f when reducedMotion).
  * @property dimAlpha Underlying HomeScreen dimming amount (0.32f..0f; visible alpha = 1f - dimAlpha = 0.68f..1f).

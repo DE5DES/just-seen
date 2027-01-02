@@ -5,6 +5,7 @@ import com.de5des.justseen.data.buildUpdateInfoFromTag
 import com.de5des.justseen.data.parseCalVerToCode
 import com.de5des.justseen.data.parseGitHubReleaseJson
 import com.de5des.justseen.domain.applyRematch
+import com.de5des.justseen.domain.buildIncludeImageLanguage
 import com.de5des.justseen.domain.buildReportRefreshQueue
 import com.de5des.justseen.domain.collectReportYearMonths
 import com.de5des.justseen.domain.collectReportYears
@@ -16,6 +17,7 @@ import com.de5des.justseen.domain.findExactHealMatch
 import com.de5des.justseen.domain.formatDurationMain
 import com.de5des.justseen.domain.formatDurationSub
 import com.de5des.justseen.domain.formatRating1dp
+import com.de5des.justseen.domain.isPosterLanguageCovered
 import com.de5des.justseen.domain.localSearchMovies
 import com.de5des.justseen.domain.movieBefore
 import com.de5des.justseen.domain.nextDescInt
@@ -90,6 +92,41 @@ class JustSeenLogicTest {
             ),
         )
         assertEquals("/en_hd.jpg", pickBestPoster("/fallback.jpg", imgsEn, "en"))
+    }
+
+    @Test
+    fun includeImageLanguage_and_searchDetailPosterParity_preserveOriginalCountryArt() {
+        assertEquals("en,zh,null", buildIncludeImageLanguage("en"))
+        assertEquals("ja,en,zh,null", buildIncludeImageLanguage("ja"))
+        assertEquals("cn,zh,en,null", buildIncludeImageLanguage("cn"))
+        assertEquals("zh,en,null", buildIncludeImageLanguage("zh"))
+        assertEquals("en,zh,null", buildIncludeImageLanguage(""))
+
+        assertTrue(isPosterLanguageCovered("en,zh,null", "en"))
+        assertTrue(isPosterLanguageCovered("en,zh,null", "cn"))
+        assertTrue(isPosterLanguageCovered("ja,en,zh,null", "ja"))
+        assertFalse(isPosterLanguageCovered("en,zh,null", "fr"))
+        assertFalse(isPosterLanguageCovered("en,zh,null", "ko"))
+
+        // Simulate The Hateful Eight (original_language = "en"):
+        // Full /images returns many languages; detail with include_image_language=en,zh,null returns en,zh,null.
+        // Both must pick the exact same high-res English poster and never fall back to the Chinese poster.
+        val allPosters = listOf(
+            TmdbImageItem(filePath = "/zh_poster.jpg", iso6391 = "zh", voteAverage = 3.334, voteCount = 2, width = 1672),
+            TmdbImageItem(filePath = "/en_lowres.jpg", iso6391 = "en", voteAverage = 6.722, voteCount = 6, width = 828),
+            TmdbImageItem(filePath = "/en_hd_best.jpg", iso6391 = "en", voteAverage = 5.778, voteCount = 18, width = 1800),
+            TmdbImageItem(filePath = "/fr_poster.jpg", iso6391 = "fr", voteAverage = 7.9, voteCount = 9, width = 2000),
+            TmdbImageItem(filePath = "/textless.jpg", iso6391 = null, voteAverage = 5.0, voteCount = 6, width = 1500),
+        )
+        val incParts = buildIncludeImageLanguage("en").split(',').toSet()
+        val detailFiltered = allPosters.filter { item ->
+            val key = item.iso6391 ?: "null"
+            key in incParts
+        }
+        val searchWinner = pickBestPoster("/zh_poster.jpg", TmdbImages(allPosters), "en")
+        val detailWinner = pickBestPoster("/zh_poster.jpg", TmdbImages(detailFiltered), "en")
+        assertEquals("/en_hd_best.jpg", searchWinner)
+        assertEquals(searchWinner, detailWinner)
     }
 
     @Test

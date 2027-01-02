@@ -3,6 +3,16 @@
 All notable changes to **Just Seen** are documented in this file.  
 This project uses UTC Calendar Versioning (`YYYY.MM.DD-HHMMZ`).
 
+## [2027.01.02-1922Z]
+
+### Changed
+- **Ultra-Minimal Silent Monochrome Dissolve (Plan B)**: Replaced directional scale/slide choreography, staggered card entrances, and home-recess animations across all 7 screens and view toggles with a unified `150ms` enter / `120ms` exit pure monochrome dissolve (`#000000` opaque backing on sub-screen switches), eliminating the root `AnimatedContent` top-left `(0, 0)` clip wipe while keeping 120Hz zero-flash-back predictive back gestures.
+
+### Fixed
+- **Original-Country Poster Parity Across Search, Detail & Editor**: Included `include_image_language=<origLang>,en,zh,null` on TMDB `fetchDetail` and `fetchImages` calls so non-Chinese titles (e.g., *The Hateful Eight*) no longer fall back to localized Chinese posters, upgraded all 15 displayed TMDB search rows with original-country artwork before showing thumbnails, reused local library posters for already-watched search matches, and evicted memory cache on in-place poster rematch so updates appear immediately.
+- **Smooth Home Filter Tab Indicator Glide**: Fixed an animation snap race in `HomeFilterTabRow` (`visibilityThreshold = 0.5f`, removed `lastAnimatedIdx` early snap) so the white micro-indicator glides smoothly across `全部 / 电影 / 剧集` even on rapid switches without teleporting.
+- **Search-to-Detail / Editor Transition Stutter**: Isolated IME insets to a bottom leaf spacer, removed the index-0 loading row shift in favor of inline per-row loading feedback, isolated `DetailScreen` and `EditorScreen` state subscriptions to narrow derived flows, and wired Frame-0 Coil `placeholderMemoryCacheKey` handoff for instant stutter-free transitions.
+
 ## [2027.01.02-1834Z]
 
 ### Fixed

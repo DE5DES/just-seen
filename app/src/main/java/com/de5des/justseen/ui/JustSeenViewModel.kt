@@ -5,8 +5,11 @@ import android.net.Uri
 import androidx.compose.runtime.Immutable
 import androidx.lifecycle.AndroidViewModel
 import androidx.lifecycle.viewModelScope
+import coil.imageLoader
+import coil.memory.MemoryCache
 import com.de5des.justseen.BuildConfig
 import com.de5des.justseen.JustSeenApp
+import com.de5des.justseen.ui.image.posterCacheKey
 import com.de5des.justseen.data.AppStorage
 import com.de5des.justseen.data.BackupManager
 import com.de5des.justseen.data.ReportImageExporter
@@ -16,6 +19,7 @@ import com.de5des.justseen.domain.ONE_DAY_MS
 import com.de5des.justseen.domain.ONE_HOUR_MS
 import com.de5des.justseen.domain.UPDATE_MANUAL_COOLDOWN_MS
 import com.de5des.justseen.domain.applyRematch
+import com.de5des.justseen.domain.buildIncludeImageLanguage
 import com.de5des.justseen.domain.buildLibraryKeySet
 import com.de5des.justseen.domain.buildReportRefreshQueue
 import com.de5des.justseen.domain.collectAllGenres
@@ -30,6 +34,7 @@ import com.de5des.justseen.domain.extractYear
 import com.de5des.justseen.domain.findExactHealMatch
 import com.de5des.justseen.domain.findMovieIdx
 import com.de5des.justseen.domain.formatToday
+import com.de5des.justseen.domain.isPosterLanguageCovered
 import com.de5des.justseen.domain.itemOriginalTitle
 import com.de5des.justseen.domain.itemReleaseDate
 import com.de5des.justseen.domain.itemTitle
@@ -49,6 +54,7 @@ import com.de5des.justseen.model.AppConfig
 import com.de5des.justseen.model.AppJson
 import com.de5des.justseen.model.ClockDate
 import com.de5des.justseen.model.DraftEntry
+import com.de5des.justseen.model.EditorUiSlice
 import com.de5des.justseen.model.HomeChromeState
 import com.de5des.justseen.model.HomeUiSlice
 import com.de5des.justseen.model.MediaRef
@@ -69,6 +75,7 @@ import kotlinx.coroutines.Job
 import kotlinx.coroutines.async
 import kotlinx.coroutines.awaitAll
 import kotlinx.coroutines.delay
+import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.MutableSharedFlow
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.SharedFlow
@@ -128,6 +135,7 @@ data class AppUiState(
     val searchResults: List<TmdbMultiItem> = emptyList(),
     val searchArtDone: List<Boolean> = emptyList(),
     val fetchingDetail: Boolean = false,
+    val fetchingItemKey: String = "",
 
     // Editor
     val draft: DraftEntry = DraftEntry(),
@@ -320,6 +328,37 @@ class JustSeenViewModel(application: Application) : AndroidViewModel(application
         .flowOn(Dispatchers.Default)
         .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5_000L), emptySet())
 
+    val libraryByKeyFlow: StateFlow<Map<String, MovieEntry>> = _state
+        .map { it.movies }
+        .distinctUntilChanged { old, new -> old === new }
+        .map { movies ->
+            val map = HashMap<String, MovieEntry>(movies.size)
+            for (m in movies) {
+                map[entryKey(m.mediaType, m.tmdbId)] = m
+            }
+            map
+        }
+        .flowOn(Dispatchers.Default)
+        .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5_000L), emptyMap())
+
+    val editorSliceFlow: StateFlow<EditorUiSlice> = _state
+        .map { EditorUiSlice(draft = it.draft, editorFromSearch = it.editorFromSearch) }
+        .distinctUntilChanged()
+        .stateIn(viewModelScope, SharingStarted.Eagerly, EditorUiSlice())
+
+    fun findMovieNow(mediaType: String, tmdbId: Long): MovieEntry? {
+        val list = _state.value.movies
+        val idx = findMovieIdx(list, mediaType, tmdbId)
+        return if (idx >= 0) list[idx] else null
+    }
+
+    fun movieFlowFor(mediaType: String, tmdbId: Long): Flow<MovieEntry?> = _state
+        .map { s ->
+            val idx = findMovieIdx(s.movies, mediaType, tmdbId)
+            if (idx >= 0) s.movies[idx] else null
+        }
+        .distinctUntilChanged()
+
     val searchLocalHitsFlow: StateFlow<List<MovieEntry>> = _state
         .map { SearchHitsInput(it.movies, it.searchQuery, it.rematchActive) }
         .distinctUntilChanged { old, new ->
@@ -470,10 +509,12 @@ class JustSeenViewModel(application: Application) : AndroidViewModel(application
     fun goHome() {
         emitEffect(UiEffect.HideKeyboard)
         cancelSearchTasks()
-        clearNoticeNow()
+        noticeJob?.cancel()
         _state.update {
             it.copy(
                 screen = Screen.Home,
+                notice = "",
+                noticeLeaving = false,
                 searchQuery = "",
                 searchSubmittedQuery = "",
                 searchCompleted = false,
@@ -482,6 +523,7 @@ class JustSeenViewModel(application: Application) : AndroidViewModel(application
                 searchResults = emptyList(),
                 searchArtDone = emptyList(),
                 fetchingDetail = false,
+                fetchingItemKey = "",
                 rematchActive = false,
                 rematchMediaType = "",
                 rematchTmdbId = 0L,
@@ -494,10 +536,12 @@ class JustSeenViewModel(application: Application) : AndroidViewModel(application
 
     fun openSearch() {
         cancelSearchTasks()
-        clearNoticeNow()
+        noticeJob?.cancel()
         _state.update {
             it.copy(
                 screen = Screen.Search,
+                notice = "",
+                noticeLeaving = false,
                 rematchActive = false,
                 rematchMediaType = "",
                 rematchTmdbId = 0L,
@@ -511,6 +555,7 @@ class JustSeenViewModel(application: Application) : AndroidViewModel(application
                 searchResults = emptyList(),
                 searchArtDone = emptyList(),
                 fetchingDetail = false,
+                fetchingItemKey = "",
             )
         }
     }
@@ -518,13 +563,15 @@ class JustSeenViewModel(application: Application) : AndroidViewModel(application
     fun backFromSearch() {
         emitEffect(UiEffect.HideKeyboard)
         cancelSearchTasks()
-        clearNoticeNow()
+        noticeJob?.cancel()
         val s = _state.value
         if (s.rematchActive) {
             val rmt = s.rematchMediaType
             val rid = s.rematchTmdbId
             _state.update {
                 it.copy(
+                    notice = "",
+                    noticeLeaving = false,
                     rematchActive = false,
                     rematchMediaType = "",
                     rematchTmdbId = 0L,
@@ -535,12 +582,15 @@ class JustSeenViewModel(application: Application) : AndroidViewModel(application
                     searchResults = emptyList(),
                     searchArtDone = emptyList(),
                     fetchingDetail = false,
+                    fetchingItemKey = "",
                     screen = Screen.Detail(rmt, rid),
                 )
             }
         } else {
             _state.update {
                 it.copy(
+                    notice = "",
+                    noticeLeaving = false,
                     detailFromSearch = false,
                     editorFromSearch = false,
                     searchQuery = "",
@@ -550,6 +600,7 @@ class JustSeenViewModel(application: Application) : AndroidViewModel(application
                     searchResults = emptyList(),
                     searchArtDone = emptyList(),
                     fetchingDetail = false,
+                    fetchingItemKey = "",
                     screen = Screen.Home,
                 )
             }
@@ -559,21 +610,26 @@ class JustSeenViewModel(application: Application) : AndroidViewModel(application
     fun openDetail(mediaType: String, tmdbId: Long) {
         val fromSearch = _state.value.screen is Screen.Search
         if (fromSearch) emitEffect(UiEffect.HideKeyboard)
-        clearNoticeNow()
+        noticeJob?.cancel()
         _state.update {
             it.copy(
+                notice = "",
+                noticeLeaving = false,
                 detailFromSearch = fromSearch,
                 fetchingDetail = false,
+                fetchingItemKey = "",
                 screen = Screen.Detail(mediaType, tmdbId),
             )
         }
     }
 
     fun backFromDetail() {
-        clearNoticeNow()
+        noticeJob?.cancel()
         val fromSearch = _state.value.detailFromSearch
         _state.update {
             it.copy(
+                notice = "",
+                noticeLeaving = false,
                 detailFromSearch = false,
                 screen = if (fromSearch) Screen.Search else Screen.Home,
             )
@@ -582,18 +638,24 @@ class JustSeenViewModel(application: Application) : AndroidViewModel(application
 
     fun backFromEditor() {
         emitEffect(UiEffect.HideKeyboard)
-        clearNoticeNow()
+        noticeJob?.cancel()
         val s = _state.value
         if (s.editorFromSearch) {
             _state.update {
                 it.copy(
+                    notice = "",
+                    noticeLeaving = false,
                     editorFromSearch = false,
                     screen = Screen.Search,
                 )
             }
         } else {
             _state.update {
-                it.copy(screen = Screen.Detail(s.draft.movie.mediaType, s.draft.movie.tmdbId))
+                it.copy(
+                    notice = "",
+                    noticeLeaving = false,
+                    screen = Screen.Detail(s.draft.movie.mediaType, s.draft.movie.tmdbId),
+                )
             }
         }
     }
@@ -831,14 +893,19 @@ class JustSeenViewModel(application: Application) : AndroidViewModel(application
 
     private fun upgradeSearchPosters(items: List<TmdbMultiItem>, apiKey: String, proxyHost: String) {
         searchArtJob?.cancel()
-        val artLimit = minOf(items.size, 8)
+        val artLimit = minOf(items.size, 15)
         searchArtJob = viewModelScope.launch(Dispatchers.Default) {
             for (chunkIndices in (0 until artLimit).chunked(4)) {
                 val updates = chunkIndices.map { idx ->
                     async {
                         val item = items[idx]
                         val mt = if (item.mediaType == "tv") "tv" else "movie"
-                        val reply = tmdbClient.fetchImages(apiKey, proxyHost, mt, item.id)
+                        val incLangs = if (item.originalLanguage.isNotBlank()) {
+                            buildIncludeImageLanguage(item.originalLanguage)
+                        } else {
+                            ""
+                        }
+                        val reply = tmdbClient.fetchImages(apiKey, proxyHost, mt, item.id, incLangs)
                         val best = if (reply.ok && reply.body.isNotEmpty()) {
                             runCatching { AppJson.decodeFromString<TmdbImages>(reply.body) }.getOrNull()
                                 ?.let { imgs -> pickBestPoster(item.posterPath, imgs, item.originalLanguage) }
@@ -875,14 +942,18 @@ class JustSeenViewModel(application: Application) : AndroidViewModel(application
         if (idx !in s.searchResults.indices) return
         val item = s.searchResults[idx]
         val mt = if (item.mediaType == "tv") "tv" else "movie"
+        val itemKey = entryKey(mt, item.id)
 
         // Normal search tapping already-watched entry opens local Detail immediately (0 network fetch)
         if (!s.rematchActive && findMovieIdx(s.movies, mt, item.id) >= 0) {
             emitEffect(UiEffect.HideKeyboard)
-            clearNoticeNow()
+            noticeJob?.cancel()
             _state.update {
                 it.copy(
+                    notice = "",
+                    noticeLeaving = false,
                     fetchingDetail = false,
+                    fetchingItemKey = "",
                     detailFromSearch = true,
                     screen = Screen.Detail(mt, item.id),
                 )
@@ -904,12 +975,20 @@ class JustSeenViewModel(application: Application) : AndroidViewModel(application
             tmdbVoteCount = item.voteCount,
             posterPath = item.posterPath.orEmpty(),
         )
-        clearNoticeNow()
-        _state.update { it.copy(fetchingDetail = true) }
+        noticeJob?.cancel()
+        _state.update {
+            it.copy(
+                notice = "",
+                noticeLeaving = false,
+                fetchingDetail = true,
+                fetchingItemKey = itemKey,
+            )
+        }
 
         val apiKey = s.config.apiKey
         val proxyHost = s.config.proxyHost
         val isRematch = s.rematchActive
+        val requestedIncludeLangs = buildIncludeImageLanguage(item.originalLanguage)
 
         detailJob?.cancel()
         detailJob = viewModelScope.launch {
@@ -917,7 +996,14 @@ class JustSeenViewModel(application: Application) : AndroidViewModel(application
             var parseFailed = false
 
             for (langIdx in 0..2) {
-                val reply = tmdbClient.fetchDetail(apiKey, proxyHost, mt, item.id, langIdx)
+                val reply = tmdbClient.fetchDetail(
+                    apiKey = apiKey,
+                    proxyHost = proxyHost,
+                    mediaType = mt,
+                    tmdbId = item.id,
+                    langIdx = langIdx,
+                    includeImageLanguages = if (langIdx == 0) requestedIncludeLangs else "",
+                )
                 if (!reply.ok) {
                     failedStatus = reply.status
                     break
@@ -929,6 +1015,30 @@ class JustSeenViewModel(application: Application) : AndroidViewModel(application
                     parseFailed = true
                     break
                 }
+
+                // Safety net: if search item omitted original_language and detail reveals a language
+                // not in our requested include_image_language list, fetch its images directly once.
+                val resolvedImages: TmdbImages? = if (langIdx == 0 &&
+                    !isPosterLanguageCovered(requestedIncludeLangs, detail.originalLanguage)
+                ) {
+                    val imgReply = tmdbClient.fetchImages(
+                        apiKey = apiKey,
+                        proxyHost = proxyHost,
+                        mediaType = mt,
+                        tmdbId = item.id,
+                        includeImageLanguages = buildIncludeImageLanguage(detail.originalLanguage),
+                    )
+                    if (imgReply.ok && imgReply.body.isNotEmpty()) {
+                        withContext(Dispatchers.Default) {
+                            runCatching { AppJson.decodeFromString<TmdbImages>(imgReply.body) }.getOrNull()
+                        } ?: detail.images
+                    } else {
+                        detail.images
+                    }
+                } else {
+                    detail.images
+                }
+
                 partial = withContext(Dispatchers.Default) {
                     val isTv = mt == "tv"
                     val dTitle = if (isTv) detail.name else detail.title
@@ -943,7 +1053,7 @@ class JustSeenViewModel(application: Application) : AndroidViewModel(application
                         }
                         val dir = extractDirector(detail.credits, detail.createdBy)
                         val genres = detail.genres.mapNotNull { g -> g.name.takeIf { it.isNotEmpty() } }
-                        val bestPoster = pickBestPoster(detail.posterPath, detail.images, detail.originalLanguage)
+                        val bestPoster = pickBestPoster(detail.posterPath, resolvedImages, detail.originalLanguage)
                         partial.copy(
                             title = dTitle.ifEmpty { partial.title },
                             originalTitle = dOrig.ifEmpty { partial.originalTitle },
@@ -973,46 +1083,69 @@ class JustSeenViewModel(application: Application) : AndroidViewModel(application
                 if (!needsFallback) break
             }
 
-            _state.update { it.copy(fetchingDetail = false) }
-
             if (failedStatus >= 0) {
                 if (isRematch) {
+                    _state.update { it.copy(fetchingDetail = false, fetchingItemKey = "") }
                     showNotice("详情拉取失败（HTTP $failedStatus），请重试", true)
                     emitEffect(UiEffect.Haptic(HapticKind.Error))
                     return@launch
                 }
-                openEditorFromSearch(partial)
+                openEditorFromSearch(partial, searchIdx = idx)
                 showNotice("详情拉取受限（HTTP $failedStatus），已使用基础资料", true)
                 return@launch
             }
 
             if (parseFailed) {
                 if (isRematch) {
+                    _state.update { it.copy(fetchingDetail = false, fetchingItemKey = "") }
                     showNotice("详情解析失败，请重试", true)
                     emitEffect(UiEffect.Haptic(HapticKind.Error))
                     return@launch
                 }
-                openEditorFromSearch(partial)
+                openEditorFromSearch(partial, searchIdx = idx)
                 return@launch
             }
 
-            clearNoticeNow()
             if (isRematch) {
                 finishRematch(partial)
             } else {
-                openEditorFromSearch(partial)
+                openEditorFromSearch(partial, searchIdx = idx)
             }
         }
     }
 
-    private fun openEditorFromSearch(partial: MovieEntry) {
+    private fun openEditorFromSearch(partial: MovieEntry, searchIdx: Int = -1) {
         val today = formatToday(ClockDate.today())
-        val cur = _state.value
-        val existingIdx = findMovieIdx(cur.movies, partial.mediaType, partial.tmdbId)
-        val movie = if (existingIdx >= 0) cur.movies[existingIdx] else partial
-        val isRewatch = existingIdx >= 0
-        _state.update {
-            it.copy(
+        emitEffect(UiEffect.HideKeyboard)
+        noticeJob?.cancel()
+        _state.update { cur ->
+            val existingIdx = findMovieIdx(cur.movies, partial.mediaType, partial.tmdbId)
+            val movie = if (existingIdx >= 0) cur.movies[existingIdx] else partial
+            val isRewatch = existingIdx >= 0
+            // Sync upgraded original-country poster back onto the search row so returning to Search stays 100% consistent
+            val patchedResults = if (searchIdx in cur.searchResults.indices &&
+                partial.posterPath.isNotEmpty() &&
+                cur.searchResults[searchIdx].id == partial.tmdbId &&
+                cur.searchResults[searchIdx].posterPath != partial.posterPath
+            ) {
+                cur.searchResults.toMutableList().also { list ->
+                    list[searchIdx] = list[searchIdx].copy(posterPath = partial.posterPath)
+                }
+            } else {
+                cur.searchResults
+            }
+            val patchedArtDone = if (searchIdx in cur.searchArtDone.indices && !cur.searchArtDone[searchIdx]) {
+                cur.searchArtDone.toMutableList().also { it[searchIdx] = true }
+            } else {
+                cur.searchArtDone
+            }
+            cur.copy(
+                notice = "",
+                noticeLeaving = false,
+                fetchingDetail = false,
+                fetchingItemKey = "",
+                searchResults = patchedResults,
+                searchArtDone = patchedArtDone,
                 editorFromSearch = true,
                 draft = buildDraft(movie, today, isRewatch = isRewatch, isEditing = false),
                 screen = Screen.Editor,
@@ -1020,13 +1153,23 @@ class JustSeenViewModel(application: Application) : AndroidViewModel(application
         }
     }
 
+    private fun evictPosterMemoryCache(mediaType: String, tmdbId: Long) {
+        val memCache = getApplication<Application>().imageLoader.memoryCache ?: return
+        val k = entryKey(mediaType, tmdbId)
+        for (tier in arrayOf("grid", "detail", "timeline", "search_local", "report")) {
+            memCache.remove(MemoryCache.Key(posterCacheKey(k, tier)))
+        }
+    }
+
     private fun finishRematch(incoming: MovieEntry) {
         val s = _state.value
+        val oldMt = s.rematchMediaType
+        val oldId = s.rematchTmdbId
         val outcome = applyRematch(
             movies = s.movies,
             config = s.config,
-            oldMediaType = s.rematchMediaType,
-            oldTmdbId = s.rematchTmdbId,
+            oldMediaType = oldMt,
+            oldTmdbId = oldId,
             incoming = incoming,
             nowMs = System.currentTimeMillis(),
         )
@@ -1034,10 +1177,14 @@ class JustSeenViewModel(application: Application) : AndroidViewModel(application
             goHome()
             return
         }
+        evictPosterMemoryCache(oldMt, oldId)
+        evictPosterMemoryCache(outcome.targetMediaType, outcome.targetTmdbId)
         _state.update {
             it.copy(
                 movies = outcome.movies,
                 config = outcome.config,
+                fetchingDetail = false,
+                fetchingItemKey = "",
                 rematchActive = false,
                 rematchMediaType = "",
                 rematchTmdbId = 0L,

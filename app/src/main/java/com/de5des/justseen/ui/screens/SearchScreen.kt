@@ -10,6 +10,7 @@ import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.WindowInsets
 import androidx.compose.foundation.layout.asPaddingValues
 import androidx.compose.foundation.layout.fillMaxSize
@@ -20,6 +21,7 @@ import androidx.compose.foundation.layout.navigationBars
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.statusBars
 import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.layout.windowInsetsBottomHeight
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.lazy.rememberLazyListState
@@ -68,7 +70,6 @@ import com.de5des.justseen.ui.image.posterCacheKey
 import com.de5des.justseen.ui.theme.JsColors
 import com.de5des.justseen.ui.theme.JsRadii
 import com.de5des.justseen.ui.theme.JsType
-import kotlin.math.max
 
 @Composable
 fun SearchScreen(
@@ -77,14 +78,13 @@ fun SearchScreen(
 ) {
     val topInset = WindowInsets.statusBars.asPaddingValues().calculateTopPadding() + 8.dp
     val navBottom = WindowInsets.navigationBars.asPaddingValues().calculateBottomPadding()
-    val imeBottom = WindowInsets.ime.asPaddingValues().calculateBottomPadding()
-    val bottomPad = max(navBottom.value, imeBottom.value).dp + 24.dp
+    val bottomPad = navBottom + 24.dp
     val narrow = LocalConfiguration.current.screenWidthDp < 365
 
     val qTrimmed = state.searchQuery.trim()
     val localHits by vm.searchLocalHitsFlow.collectAsState()
     val localDisplay = remember(localHits) { localHits.take(15) }
-    val libraryKeys by vm.libraryKeySetFlow.collectAsState()
+    val libraryByKey by vm.libraryByKeyFlow.collectAsState()
     val tmdbDisplayCount = minOf(state.searchResults.size, 15)
 
     val listState = rememberLazyListState()
@@ -103,7 +103,6 @@ fun SearchScreen(
 
     val totalLazyItems =
         (if (state.searching) 1 else 0) +
-            (if (state.fetchingDetail) 1 else 0) +
             (if (showEmptyHint) 1 else 0) +
             (if (showLocalSection) 1 + localDisplay.size else 0) +
             (if (showTmdbCta) 1 else 0) +
@@ -224,21 +223,6 @@ fun SearchScreen(
                             ) {
                                 MinimalSpinner(color = JsColors.Accent)
                                 JsText(text = "正在检索 TMDB...", style = JsType.Sub)
-                            }
-                        }
-                    }
-
-                    if (state.fetchingDetail) {
-                        item(key = "fetching_detail_spinner", contentType = "spinner") {
-                            Row(
-                                modifier = Modifier
-                                    .fillMaxWidth()
-                                    .padding(28.dp),
-                                horizontalArrangement = Arrangement.spacedBy(10.dp, Alignment.CenterHorizontally),
-                                verticalAlignment = Alignment.CenterVertically,
-                            ) {
-                                MinimalSpinner(color = JsColors.Accent)
-                                JsText(text = "正在加载影片资料...", style = JsType.Sub)
                             }
                         }
                     }
@@ -365,16 +349,26 @@ fun SearchScreen(
                         ) { i ->
                             val item = state.searchResults[i]
                             val mt = if (item.mediaType == "tv") "tv" else "movie"
-                            val artReady = i >= 8 || state.searchArtDone.getOrElse(i) { true }
-                            val already = entryKey(mt, item.id) in libraryKeys
+                            val rowKey = entryKey(mt, item.id)
+                            val localMatch = if (state.rematchActive) null else libraryByKey[rowKey]
+                            val artReady = localMatch != null || i >= 15 || state.searchArtDone.getOrElse(i) { true }
+                            val already = rowKey in libraryByKey
+                            val isFetchingRow = state.fetchingDetail && state.fetchingItemKey == rowKey
                             TmdbResultRow(
                                 item = item,
                                 mediaType = mt,
+                                localMatch = localMatch,
                                 artReady = artReady,
                                 alreadyInLibrary = already,
+                                isFetching = isFetchingRow,
                                 onClick = { vm.pickSearchItem(i) },
                             )
                         }
+                    }
+
+                    // Isolated IME spacer so keyboard dismiss/show animations never recompose SearchScreen or its rows
+                    item(key = "ime_bottom_spacer", contentType = "ime_spacer") {
+                        Spacer(modifier = Modifier.windowInsetsBottomHeight(WindowInsets.ime))
                     }
                 }
 
@@ -504,22 +498,44 @@ private fun LocalSearchRow(
 private fun TmdbResultRow(
     item: TmdbMultiItem,
     mediaType: String,
+    localMatch: MovieEntry?,
     artReady: Boolean,
     alreadyInLibrary: Boolean,
+    isFetching: Boolean,
     onClick: () -> Unit,
 ) {
     val title = itemTitle(item)
     val yr = extractYear(itemReleaseDate(item))
     val scoreStr = formatRating1dp(item.voteAverage)
+    val rowKey = remember(mediaType, item.id) { entryKey(mediaType, item.id) }
     val p = item.posterPath.orEmpty()
-    val cacheKey = remember(mediaType, item.id) { posterCacheKey(entryKey(mediaType, item.id), "search_tmdb") }
+    val posterUri = remember(localMatch?.localPosterUri, localMatch?.posterPath, p) {
+        if (localMatch != null) posterDisplayUri(localMatch) else posterRemoteUrl(p)
+    }
+    val fallbackUri = remember(localMatch?.localPosterUri, localMatch?.posterPath) {
+        if (localMatch != null && localMatch.localPosterUri.isNotEmpty() && localMatch.posterPath.isNotEmpty()) {
+            posterRemoteUrl(localMatch.posterPath)
+        } else {
+            null
+        }
+    }
+    val cacheKey = remember(rowKey, localMatch != null, p) {
+        if (localMatch != null) {
+            posterCacheKey(rowKey, "search_local")
+        } else {
+            posterCacheKey(rowKey, "search_tmdb_${p.hashCode()}")
+        }
+    }
+    val placeholderKey = remember(rowKey, localMatch != null) {
+        if (localMatch != null) posterCacheKey(rowKey, "grid") else null
+    }
     val interaction = remember { MutableInteractionSource() }
     val pressed = interaction.collectIsPressedAsState().value
 
     Column(
         modifier = Modifier
             .fillMaxWidth()
-            .background(if (pressed) JsColors.BgWell else JsColors.BgPure)
+            .background(if (pressed || isFetching) JsColors.BgWell else JsColors.BgPure)
             .clickable(interactionSource = interaction, indication = null, onClick = onClick)
             .padding(horizontal = 18.dp),
     ) {
@@ -538,13 +554,15 @@ private fun TmdbResultRow(
                     .background(JsColors.BgWell),
                 contentAlignment = Alignment.Center,
             ) {
-                if (artReady && p.isNotEmpty()) {
+                if (artReady && posterUri.isNotEmpty()) {
                     PosterImage(
-                        uri = posterRemoteUrl(p),
+                        uri = posterUri,
                         contentDescription = title,
                         targetWidthDp = 60.dp,
                         targetHeightDp = 90.dp,
                         cacheKey = cacheKey,
+                        placeholderCacheKey = placeholderKey,
+                        fallbackUri = fallbackUri,
                         modifier = Modifier.fillMaxSize(),
                     )
                 } else if (!artReady) {
@@ -568,6 +586,9 @@ private fun TmdbResultRow(
                         horizontalArrangement = Arrangement.spacedBy(6.dp),
                         verticalAlignment = Alignment.CenterVertically,
                     ) {
+                        if (isFetching) {
+                            MinimalSpinner(color = JsColors.Accent, size = 14.dp, strokeWidth = 1.8.dp)
+                        }
                         if (alreadyInLibrary) {
                             Box(
                                 modifier = Modifier

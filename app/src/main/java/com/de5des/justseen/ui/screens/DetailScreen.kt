@@ -28,7 +28,11 @@ import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.collectAsState
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
@@ -38,12 +42,10 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.de5des.justseen.domain.entryKey
-import com.de5des.justseen.domain.findMovieIdx
 import com.de5des.justseen.domain.formatRating1dp
 import com.de5des.justseen.domain.joinTags
 import com.de5des.justseen.domain.posterDisplayUri
 import com.de5des.justseen.domain.posterRemoteUrl
-import com.de5des.justseen.ui.AppUiState
 import com.de5des.justseen.ui.JustSeenViewModel
 import com.de5des.justseen.ui.components.BackIconButton
 import com.de5des.justseen.ui.components.ColumnFastScrubber
@@ -62,7 +64,6 @@ import com.de5des.justseen.ui.theme.JsType
 @OptIn(ExperimentalLayoutApi::class)
 @Composable
 fun DetailScreen(
-    state: AppUiState,
     mediaType: String,
     tmdbId: Long,
     vm: JustSeenViewModel,
@@ -73,16 +74,24 @@ fun DetailScreen(
     val ctaLabel = if (mediaType == "tv") "记下一季" else "再刷一次"
     val reducedMotion = LocalReducedMotion.current
 
-    val idx = remember(state.movies, mediaType, tmdbId) {
-        findMovieIdx(state.movies, mediaType, tmdbId)
+    // Isolated per-movie subscription so background search/cache/report updates never recompose DetailScreen
+    val initialMovie = remember(mediaType, tmdbId) { vm.findMovieNow(mediaType, tmdbId) }
+    val openedFromSearch = remember(mediaType, tmdbId) { vm.state.value.detailFromSearch }
+    val liveMovie by remember(mediaType, tmdbId) { vm.movieFlowFor(mediaType, tmdbId) }
+        .collectAsState(initial = initialMovie)
+    // Retain last snapshot while fading out after deletion so the exiting frame never flashes "未找到"
+    var retainedMovie by remember(mediaType, tmdbId) { mutableStateOf(initialMovie) }
+    if (liveMovie != null) {
+        retainedMovie = liveMovie
     }
+    val m = liveMovie ?: retainedMovie
 
     Column(
         modifier = Modifier
             .fillMaxSize()
             .background(JsColors.BgPure),
     ) {
-        if (idx < 0) {
+        if (m == null) {
             Row(
                 modifier = Modifier
                     .fillMaxWidth()
@@ -101,14 +110,15 @@ fun DetailScreen(
             return
         }
 
-        val m = state.movies[idx]
         val key = remember(m.mediaType, m.tmdbId) { entryKey(m.mediaType, m.tmdbId) }
         val uri = remember(m.localPosterUri, m.posterPath) { posterDisplayUri(m) }
         val fallbackUri = remember(m.localPosterUri, m.posterPath) {
             if (m.localPosterUri.isNotEmpty() && m.posterPath.isNotEmpty()) posterRemoteUrl(m.posterPath) else null
         }
         val detailCacheKey = remember(key) { posterCacheKey(key, "detail") }
-        val gridPlaceholderKey = remember(key) { posterCacheKey(key, "grid") }
+        val placeholderKey = remember(key, openedFromSearch) {
+            posterCacheKey(key, if (openedFromSearch) "search_local" else "grid")
+        }
         val dateIsNum = !m.dateUnknown && m.watchedDate.trim().isNotEmpty()
         val wdate = if (dateIsNum) m.watchedDate else "未知日期"
         val scoreStr = formatRating1dp(m.tmdbRating)
@@ -159,13 +169,7 @@ fun DetailScreen(
                     .padding(start = 20.dp, end = 20.dp, top = 10.dp, bottom = scrollPadBottom),
                 verticalArrangement = Arrangement.spacedBy(24.dp),
             ) {
-                if (state.notice.isNotEmpty()) {
-                    NoticeBar(
-                        message = state.notice,
-                        leaving = state.noticeLeaving,
-                        onDismiss = vm::dismissNotice,
-                    )
-                }
+                DetailNoticeSlot(vm = vm)
 
                 // Hero: 4dp Micro-Rounded Poster + Single-Occurrence Metadata
                 Row(
@@ -188,7 +192,7 @@ fun DetailScreen(
                                 targetWidthDp = 114.dp,
                                 targetHeightDp = 171.dp,
                                 cacheKey = detailCacheKey,
-                                placeholderCacheKey = gridPlaceholderKey,
+                                placeholderCacheKey = placeholderKey,
                                 fallbackUri = fallbackUri,
                                 modifier = Modifier.fillMaxSize(),
                             )
@@ -486,5 +490,17 @@ fun DetailScreen(
                 onHapticLight = vm::hapticLight,
             )
         }
+    }
+}
+
+@Composable
+private fun DetailNoticeSlot(vm: JustSeenViewModel) {
+    val notice by vm.noticeFlow.collectAsState()
+    if (notice.message.isNotEmpty()) {
+        NoticeBar(
+            message = notice.message,
+            leaving = notice.leaving,
+            onDismiss = vm::dismissNotice,
+        )
     }
 }

@@ -74,9 +74,15 @@ class TmdbClient(
         proxyHost: String,
         mediaType: String,
         tmdbId: Long,
+        includeImageLanguages: String = "",
     ): HttpReply {
         val endpoint = if (mediaType == "tv") "tv" else "movie"
-        return execute(buildRequest(apiKey, proxyHost, "/3/$endpoint/$tmdbId/images"))
+        val filter = if (includeImageLanguages.isNotBlank()) {
+            "?include_image_language=$includeImageLanguages"
+        } else {
+            ""
+        }
+        return execute(buildRequest(apiKey, proxyHost, "/3/$endpoint/$tmdbId/images$filter"))
     }
 
     suspend fun fetchDetail(
@@ -85,10 +91,16 @@ class TmdbClient(
         mediaType: String,
         tmdbId: Long,
         langIdx: Int,
+        includeImageLanguages: String = "",
     ): HttpReply {
         val lang = langCode(langIdx)
         val endpoint = if (mediaType == "tv") "tv" else "movie"
-        val extra = if (langIdx == 0) "&append_to_response=credits,images" else ""
+        val extra = if (langIdx == 0) {
+            val inc = includeImageLanguages.ifBlank { "en,zh,null" }
+            "&append_to_response=credits,images&include_image_language=$inc"
+        } else {
+            ""
+        }
         return execute(buildRequest(apiKey, proxyHost, "/3/$endpoint/$tmdbId?language=$lang$extra"))
     }
 

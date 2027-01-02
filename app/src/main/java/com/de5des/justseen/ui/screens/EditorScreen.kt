@@ -14,6 +14,7 @@ import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.WindowInsets
 import androidx.compose.foundation.layout.asPaddingValues
 import androidx.compose.foundation.layout.fillMaxSize
@@ -24,9 +25,12 @@ import androidx.compose.foundation.layout.navigationBars
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.statusBars
 import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.layout.windowInsetsBottomHeight
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.collectAsState
+import androidx.compose.runtime.getValue
 import androidx.compose.runtime.remember
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -40,7 +44,6 @@ import com.de5des.justseen.domain.entryKey
 import com.de5des.justseen.domain.joinTags
 import com.de5des.justseen.domain.posterDisplayUri
 import com.de5des.justseen.domain.posterRemoteUrl
-import com.de5des.justseen.ui.AppUiState
 import com.de5des.justseen.ui.JustSeenViewModel
 import com.de5des.justseen.ui.components.BackIconButton
 import com.de5des.justseen.ui.components.ColumnFastScrubber
@@ -58,27 +61,34 @@ import com.de5des.justseen.ui.motion.LocalReducedMotion
 import com.de5des.justseen.ui.theme.JsColors
 import com.de5des.justseen.ui.theme.JsRadii
 import com.de5des.justseen.ui.theme.JsType
-import kotlin.math.max
 
 @Composable
 fun EditorScreen(
-    state: AppUiState,
     vm: JustSeenViewModel,
 ) {
+    val editorSlice by vm.editorSliceFlow.collectAsState()
+    val draft = editorSlice.draft
     val topInset = WindowInsets.statusBars.asPaddingValues().calculateTopPadding() + 8.dp
     val navBottom = WindowInsets.navigationBars.asPaddingValues().calculateBottomPadding()
-    val imeBottom = WindowInsets.ime.asPaddingValues().calculateBottomPadding()
-    val bottomPad = max(navBottom.value, imeBottom.value).dp + 34.dp
+    val bottomPad = navBottom + 34.dp
 
-    val m = state.draft.movie
+    val m = draft.movie
     val key = remember(m.mediaType, m.tmdbId) { entryKey(m.mediaType, m.tmdbId) }
     val uri = remember(m.localPosterUri, m.posterPath) { posterDisplayUri(m) }
     val fallbackUri = remember(m.localPosterUri, m.posterPath) {
         if (m.localPosterUri.isNotEmpty() && m.posterPath.isNotEmpty()) posterRemoteUrl(m.posterPath) else null
     }
+    val editorCacheKey = remember(key, m.posterPath) { posterCacheKey(key, "editor_${m.posterPath.hashCode()}") }
+    val placeholderKey = remember(key, editorSlice.editorFromSearch, m.posterPath) {
+        if (editorSlice.editorFromSearch) {
+            posterCacheKey(key, "search_tmdb_${m.posterPath.hashCode()}")
+        } else {
+            posterCacheKey(key, "detail")
+        }
+    }
     val modeTitle = when {
-        state.draft.isRewatch -> if (m.mediaType == "tv") "记一季" else "再刷"
-        state.draft.isEditing -> "改记录"
+        draft.isRewatch -> if (m.mediaType == "tv") "记一季" else "再刷"
+        draft.isEditing -> "改记录"
         else -> "记看过"
     }
     val scrollState = rememberScrollState()
@@ -141,8 +151,8 @@ fun EditorScreen(
                                 contentDescription = m.title,
                                 targetWidthDp = 64.dp,
                                 targetHeightDp = 96.dp,
-                                cacheKey = posterCacheKey(key, "editor"),
-                                placeholderCacheKey = posterCacheKey(key, "grid"),
+                                cacheKey = editorCacheKey,
+                                placeholderCacheKey = placeholderKey,
                                 fallbackUri = fallbackUri,
                                 modifier = Modifier.fillMaxSize(),
                             )
@@ -192,18 +202,18 @@ fun EditorScreen(
                                 val lbl = "第 $i 季"
                                 FilterChip(
                                     text = lbl,
-                                    active = state.draft.seasonLabel == lbl,
+                                    active = draft.seasonLabel == lbl,
                                     onClick = { vm.editDraftSeason(lbl) },
                                 )
                             }
                             FilterChip(
                                 text = "特别篇",
-                                active = state.draft.seasonLabel == "特别篇",
+                                active = draft.seasonLabel == "特别篇",
                                 onClick = { vm.editDraftSeason("特别篇") },
                             )
                         }
                         ConcreteTextField(
-                            value = state.draft.seasonLabel,
+                            value = draft.seasonLabel,
                             onValueChange = vm::editDraftSeason,
                             placeholder = "例如：第 1 季、特别篇（可留空）",
                             modifier = Modifier.fillMaxWidth(),
@@ -225,13 +235,13 @@ fun EditorScreen(
                     DualConcreteToggle(
                         leftLabel = "具体日期",
                         rightLabel = "未知日期",
-                        rightActive = state.draft.dateUnknown,
+                        rightActive = draft.dateUnknown,
                         onSelectLeft = { vm.setDraftDateUnknown(false) },
                         onSelectRight = { vm.setDraftDateUnknown(true) },
                     )
 
                     AnimatedContent(
-                        targetState = state.draft.dateUnknown,
+                        targetState = draft.dateUnknown,
                         transitionSpec = {
                             val enter = fadeIn(
                                 animationSpec = tween(
@@ -265,7 +275,7 @@ fun EditorScreen(
                                 verticalAlignment = Alignment.CenterVertically,
                             ) {
                                 ConcreteTextField(
-                                    value = state.draft.watchedDate,
+                                    value = draft.watchedDate,
                                     onValueChange = vm::editDraftDate,
                                     placeholder = "YYYY-MM-DD",
                                     mono = true,
@@ -286,7 +296,7 @@ fun EditorScreen(
                     modifier = Modifier.fillMaxWidth(),
                 )
 
-                if (state.draft.isEditing) {
+                if (draft.isEditing) {
                     Column(
                         modifier = Modifier
                             .fillMaxWidth()
@@ -322,6 +332,8 @@ fun EditorScreen(
                         )
                     }
                 }
+
+                Spacer(modifier = Modifier.windowInsetsBottomHeight(WindowInsets.ime))
             }
 
             ColumnFastScrubber(

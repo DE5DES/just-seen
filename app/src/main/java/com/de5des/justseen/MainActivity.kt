@@ -24,10 +24,9 @@ import androidx.compose.animation.EnterTransition
 import androidx.compose.animation.ExitTransition
 import androidx.compose.animation.core.Animatable
 import androidx.compose.animation.core.tween
+import androidx.compose.animation.core.updateTransition
 import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
-import androidx.compose.animation.slideInHorizontally
-import androidx.compose.animation.slideOutHorizontally
 import androidx.compose.animation.togetherWith
 import androidx.compose.foundation.ExperimentalFoundationApi
 import androidx.compose.foundation.background
@@ -273,8 +272,7 @@ private fun backWillRevealHome(state: AppUiState): Boolean = when (state.screen)
 }
 
 @Stable
-private class NavTransitionBridge(initialRecess: Float) {
-    val homeRecess = Animatable(initialRecess)
+private class NavTransitionBridge {
     val predictiveBackProgress = Animatable(0f)
     var predictiveBackActive by mutableStateOf(false)
     var predictiveBackRevealsHome by mutableStateOf(false)
@@ -296,9 +294,7 @@ private fun JustSeenRoot(
     val homeGridState = rememberLazyGridState(prefetchStrategy = homeGridPrefetch)
     val homeTimelineState = rememberLazyListState()
     val keyboard = LocalSoftwareKeyboardController.current
-    val bridge = remember {
-        NavTransitionBridge(if (vm.state.value.screen == Screen.Home) 0f else 1f)
-    }
+    val bridge = remember { NavTransitionBridge() }
 
     val backupPickerLauncher = rememberLauncherForActivityResult(
         contract = ActivityResultContracts.OpenDocument(),
@@ -330,7 +326,7 @@ private fun JustSeenRoot(
             .fillMaxSize()
             .background(JsColors.BgPure),
     ) {
-        // Layer 0: Isolated HomeScreen — never collects nav/search/editor/modal/toast state (0 wasted recompositions)
+        // Layer 0: Isolated HomeScreen — stays rock-solid with zero wasted recompositions
         HomeLayer(
             vm = vm,
             gridState = homeGridState,
@@ -338,7 +334,7 @@ private fun JustSeenRoot(
             bridge = bridge,
         )
 
-        // Layer 1: Sub-screen overlay with GPU-only push/pop and 1:1 predictive back hand-tracking
+        // Layer 1: Sub-screen overlay with uniform silent 150ms pure-black dissolve + 1:1 predictive back hand-tracking
         SubScreenOverlayLayer(
             vm = vm,
             bridge = bridge,
@@ -359,19 +355,19 @@ private fun HomeLayer(
     val reducedMotion = LocalReducedMotion.current
 
     Box(modifier = Modifier.fillMaxSize()) {
-        // Scale-only graphicsLayer on HomeScreen (never sets alpha < 1f -> zero offscreen FBO / saveLayer allocation)
+        // HomeScreen stays completely still on normal navigation; only responds to live predictive back hand-tracking
         Box(
             modifier = Modifier
                 .fillMaxSize()
                 .graphicsLayer {
-                    val revealProgress = if (bridge.predictiveBackActive && bridge.predictiveBackRevealsHome) {
-                        bridge.predictiveBackProgress.value
+                    if (bridge.predictiveBackActive && bridge.predictiveBackRevealsHome) {
+                        val vis = computePredictiveBackVisuals(bridge.predictiveBackProgress.value, reducedMotion)
+                        scaleX = vis.scale
+                        scaleY = vis.scale
                     } else {
-                        1f - bridge.homeRecess.value
+                        scaleX = 1f
+                        scaleY = 1f
                     }
-                    val vis = computePredictiveBackVisuals(revealProgress, reducedMotion)
-                    scaleX = vis.scale
-                    scaleY = vis.scale
                 },
         ) {
             HomeScreen(
@@ -381,8 +377,7 @@ private fun HomeLayer(
             )
         }
 
-        // Single flat #000000 GPU scrim quad for Home dimming (mathematically identical to dimming alpha on OLED black, 0 saveLayer cost)
-        // Also acts as an opaque pure-black backing during sub-screen -> sub-screen predictive back so Home never bleeds through.
+        // Flat #000000 GPU scrim used strictly during live predictive back drag (0 saveLayer cost)
         Box(
             modifier = Modifier
                 .fillMaxSize()
@@ -391,8 +386,7 @@ private fun HomeLayer(
                         bridge.predictiveBackActive && !bridge.predictiveBackRevealsHome -> 1f
                         bridge.predictiveBackActive && bridge.predictiveBackRevealsHome ->
                             computePredictiveBackVisuals(bridge.predictiveBackProgress.value, reducedMotion).dimAlpha
-                        bridge.homeRecess.value <= 0.001f -> 0f
-                        else -> computePredictiveBackVisuals(1f - bridge.homeRecess.value, reducedMotion).dimAlpha
+                        else -> 0f
                     }
                 }
                 .background(JsColors.BgPure),
@@ -415,30 +409,8 @@ private fun SubScreenOverlayLayer(
     }
 
     LaunchedEffect(navState.screen, reducedMotion) {
-        val wasGestureCommit = bridge.skipNextExitTransition
         if (bridge.dismissedGestureScreen == navState.screen) {
             bridge.dismissedGestureScreen = null
-        }
-        if (navState.screen == Screen.Home) {
-            if (wasGestureCommit) {
-                bridge.homeRecess.snapTo(0f)
-            } else {
-                bridge.homeRecess.animateTo(
-                    targetValue = 0f,
-                    animationSpec = tween(
-                        durationMillis = if (reducedMotion) JsMotion.DUR_REDUCED_FADE else JsMotion.DUR_NAV_EXIT,
-                        easing = JsMotion.EaseOut,
-                    ),
-                )
-            }
-        } else {
-            bridge.homeRecess.animateTo(
-                targetValue = 1f,
-                animationSpec = tween(
-                    durationMillis = if (reducedMotion) JsMotion.DUR_REDUCED_FADE else JsMotion.DUR_NAV_ENTER,
-                    easing = JsMotion.EaseOut,
-                ),
-            )
         }
         // Clean up predictive back state only after the destination screen is committed in composition
         if (bridge.predictiveBackOwner != null && bridge.predictiveBackOwner != navState.screen) {
@@ -478,7 +450,7 @@ private fun SubScreenOverlayLayer(
             }
             if (!engagedLiveDrag) {
                 // Non-gesture back OR OEM edge-swipe (e.g. ColorOS) that renders its own arrow without live drag progress:
-                // hand off directly to AnimatedContent for the exact same clean symmetric pop as the top-left Back button.
+                // hand off directly to AnimatedContent for the exact same clean symmetric dissolve as the top-left Back button.
                 bridge.predictiveBackProgress.snapTo(0f)
                 bridge.predictiveBackActive = false
                 bridge.predictiveBackRevealsHome = false
@@ -486,7 +458,7 @@ private fun SubScreenOverlayLayer(
                 bridge.skipNextExitTransition = false
                 vm.handleHardwareBack()
             } else if (!revealsHome) {
-                // Sub-screen -> sub-screen commit: hand off immediately to AnimatedContent cross-transition
+                // Sub-screen -> sub-screen commit: hand off immediately to AnimatedContent cross-dissolve
                 // so the next sub-screen enters smoothly without any intermediate solid-black frames.
                 bridge.predictiveBackProgress.snapTo(0f)
                 bridge.predictiveBackActive = false
@@ -501,13 +473,12 @@ private fun SubScreenOverlayLayer(
                 val finishMs = if (reducedMotion) {
                     (remainFrac * JsMotion.DUR_REDUCED_FADE).roundToInt().coerceIn(45, JsMotion.DUR_REDUCED_FADE)
                 } else {
-                    (remainFrac * JsMotion.DUR_NAV_EXIT).roundToInt().coerceIn(60, JsMotion.DUR_NAV_EXIT)
+                    (remainFrac * JsMotion.DUR_NAV_EXIT).roundToInt().coerceIn(50, JsMotion.DUR_NAV_EXIT)
                 }
                 bridge.predictiveBackProgress.animateTo(
                     targetValue = 1f,
                     animationSpec = tween(durationMillis = finishMs, easing = JsMotion.EaseOut),
                 )
-                bridge.homeRecess.snapTo(0f)
                 bridge.dismissedGestureScreen = startScreen
                 bridge.skipNextExitTransition = true
                 vm.handleHardwareBack()
@@ -539,127 +510,98 @@ private fun SubScreenOverlayLayer(
         vm.handleHardwareBack()
     }
 
-    AnimatedContent(
+    val navTransition = updateTransition(
         targetState = navState.screen,
-        contentKey = { it },
-        transitionSpec = {
-            val init = initialState
-            val target = targetState
-            val isPop = isPopTransition(
-                from = init,
-                to = target,
-                targetRematchActive = navState.rematchActive,
-                wasRematchActive = lastRematchActive,
-            )
-            val gestureFinished = bridge.skipNextExitTransition
-
-            when {
-                gestureFinished && target == Screen.Home -> {
-                    EnterTransition.None togetherWith ExitTransition.None
-                }
-                gestureFinished -> {
-                    val enterFade = fadeIn(
-                        animationSpec = tween(
-                            durationMillis = if (reducedMotion) JsMotion.DUR_REDUCED_FADE else JsMotion.DUR_FAST,
-                            easing = JsMotion.EaseOut,
-                        ),
-                    )
-                    enterFade togetherWith ExitTransition.None
-                }
-                reducedMotion -> {
-                    val enter = if (target == Screen.Home) {
-                        EnterTransition.None
-                    } else {
-                        fadeIn(tween(JsMotion.DUR_REDUCED_FADE, easing = JsMotion.EaseOut))
-                    }
-                    val exit = if (init == Screen.Home) {
-                        ExitTransition.None
-                    } else {
-                        fadeOut(tween(JsMotion.DUR_REDUCED_FADE, easing = JsMotion.EaseOut))
-                    }
-                    (enter togetherWith exit).apply {
-                        targetContentZIndex = if (isPop) 0f else 1f
-                    }
-                }
-                target == Screen.Home -> {
-                    val exit = slideOutHorizontally(
-                        animationSpec = tween(JsMotion.DUR_NAV_EXIT, easing = JsMotion.EaseOut),
-                        targetOffsetX = { fullWidth -> (fullWidth * 0.12f).roundToInt() },
-                    ) + fadeOut(tween(JsMotion.DUR_NAV_EXIT, easing = JsMotion.EaseOut))
-                    (EnterTransition.None togetherWith exit).apply {
-                        targetContentZIndex = 0f
-                    }
-                }
-                init == Screen.Home -> {
-                    val enter = slideInHorizontally(
-                        animationSpec = tween(JsMotion.DUR_NAV_ENTER, easing = JsMotion.EaseOut),
-                        initialOffsetX = { fullWidth -> (fullWidth * 0.12f).roundToInt() },
-                    ) + fadeIn(tween(JsMotion.DUR_NAV_ENTER, easing = JsMotion.EaseOut))
-                    (enter togetherWith ExitTransition.None).apply {
-                        targetContentZIndex = 1f
-                    }
-                }
-                isPop -> {
-                    // Underlying destination sub-screen stays 100% opaque while gliding in (zero Home bleed-through, zero extra saveLayer)
-                    val enter = slideInHorizontally(
-                        animationSpec = tween(JsMotion.DUR_NAV_EXIT, easing = JsMotion.EaseOut),
-                        initialOffsetX = { fullWidth -> -(fullWidth * 0.06f).roundToInt() },
-                    )
-                    val exit = slideOutHorizontally(
-                        animationSpec = tween(JsMotion.DUR_NAV_EXIT, easing = JsMotion.EaseOut),
-                        targetOffsetX = { fullWidth -> (fullWidth * 0.12f).roundToInt() },
-                    ) + fadeOut(tween(JsMotion.DUR_NAV_EXIT, easing = JsMotion.EaseOut))
-                    (enter togetherWith exit).apply {
-                        targetContentZIndex = 0f
-                    }
-                }
-                else -> {
-                    // Underlying source sub-screen stays 100% opaque while receding (zero Home bleed-through, zero extra saveLayer)
-                    val enter = slideInHorizontally(
-                        animationSpec = tween(JsMotion.DUR_NAV_ENTER, easing = JsMotion.EaseOut),
-                        initialOffsetX = { fullWidth -> (fullWidth * 0.12f).roundToInt() },
-                    ) + fadeIn(tween(JsMotion.DUR_NAV_ENTER, easing = JsMotion.EaseOut))
-                    val exit = slideOutHorizontally(
-                        animationSpec = tween(JsMotion.DUR_NAV_ENTER, easing = JsMotion.EaseOut),
-                        targetOffsetX = { fullWidth -> -(fullWidth * 0.06f).roundToInt() },
-                    )
-                    (enter togetherWith exit).apply {
-                        targetContentZIndex = 1f
-                    }
-                }
-            }
-        },
         label = "screenOverlayNav",
-    ) { scr ->
-        if (scr != Screen.Home) {
-            DisposableEffect(scr) {
-                onDispose {
-                    if (bridge.dismissedGestureScreen == scr && vm.navStateFlow.value.screen != scr) {
-                        bridge.dismissedGestureScreen = null
-                    }
-                }
-            }
+    )
+
+    Box(modifier = Modifier.fillMaxSize()) {
+        // Pure OLED #000000 backing strictly during sub-screen <-> sub-screen transitions so HomeLayer never bleeds through
+        if (navTransition.currentState != Screen.Home && navTransition.targetState != Screen.Home) {
             Box(
                 modifier = Modifier
                     .fillMaxSize()
-                    .graphicsLayer {
-                        if (bridge.dismissedGestureScreen == scr && navState.screen != scr) {
-                            alpha = 0f
-                        } else if (bridge.predictiveBackOwner == scr && bridge.predictiveBackActive) {
-                            val vis = computePredictiveBackVisuals(bridge.predictiveBackProgress.value, reducedMotion)
-                            val dir = if (bridge.predictiveSwipeEdge == BackEventCompat.EDGE_RIGHT) -1f else 1f
-                            translationX = dir * size.width * vis.translationFraction
-                            alpha = vis.alpha
+                    .background(JsColors.BgPure),
+            )
+        }
+
+        navTransition.AnimatedContent(
+            modifier = Modifier.fillMaxSize(),
+            contentKey = { it },
+            transitionSpec = {
+                val init = initialState
+                val target = targetState
+                val isPop = isPopTransition(
+                    from = init,
+                    to = target,
+                    targetRematchActive = navState.rematchActive,
+                    wasRematchActive = lastRematchActive,
+                )
+                val gestureFinished = bridge.skipNextExitTransition
+                val enterMs = if (reducedMotion) JsMotion.DUR_REDUCED_FADE else JsMotion.DUR_NAV_ENTER
+                val exitMs = if (reducedMotion) JsMotion.DUR_REDUCED_FADE else JsMotion.DUR_NAV_EXIT
+
+                val transform = when {
+                    gestureFinished && target == Screen.Home -> {
+                        EnterTransition.None togetherWith ExitTransition.None
+                    }
+                    gestureFinished -> {
+                        fadeIn(tween(durationMillis = enterMs, easing = JsMotion.EaseOut)) togetherWith ExitTransition.None
+                    }
+                    else -> {
+                        // Uniform silent monochrome dissolve across all 7 screens (zero directional theatrics)
+                        val enter = if (target == Screen.Home) {
+                            EnterTransition.None
+                        } else {
+                            fadeIn(tween(durationMillis = enterMs, easing = JsMotion.EaseOut))
+                        }
+                        val exit = if (init == Screen.Home) {
+                            ExitTransition.None
+                        } else {
+                            fadeOut(tween(durationMillis = exitMs, easing = JsMotion.EaseOut))
+                        }
+                        (enter togetherWith exit).apply {
+                            targetContentZIndex = if (isPop) 0f else 1f
                         }
                     }
-                    .background(JsColors.BgPure)
-                    .clickable(
-                        interactionSource = remember { MutableInteractionSource() },
-                        indication = null,
-                        onClick = {},
-                    ),
-            ) {
-                SubScreenHost(scr = scr, vm = vm)
+                }
+                // Disable AnimatedContent's default SizeTransform(clip=true) so screens never wipe-clip from top-left (0,0)
+                transform using null
+            },
+        ) { scr ->
+            if (scr == Screen.Home) {
+                // Full-size transparent pass-through box (no clickable/pointerInput -> touches go straight to HomeLayer)
+                Box(modifier = Modifier.fillMaxSize())
+            } else {
+                DisposableEffect(scr) {
+                    onDispose {
+                        if (bridge.dismissedGestureScreen == scr && vm.navStateFlow.value.screen != scr) {
+                            bridge.dismissedGestureScreen = null
+                        }
+                    }
+                }
+                Box(
+                    modifier = Modifier
+                        .fillMaxSize()
+                        .graphicsLayer {
+                            if (bridge.dismissedGestureScreen == scr && navState.screen != scr) {
+                                alpha = 0f
+                            } else if (bridge.predictiveBackOwner == scr && bridge.predictiveBackActive) {
+                                val vis = computePredictiveBackVisuals(bridge.predictiveBackProgress.value, reducedMotion)
+                                val dir = if (bridge.predictiveSwipeEdge == BackEventCompat.EDGE_RIGHT) -1f else 1f
+                                translationX = dir * size.width * vis.translationFraction
+                                alpha = vis.alpha
+                            }
+                        }
+                        .background(JsColors.BgPure)
+                        .clickable(
+                            interactionSource = remember { MutableInteractionSource() },
+                            indication = null,
+                            onClick = {},
+                        ),
+                ) {
+                    SubScreenHost(scr = scr, vm = vm)
+                }
             }
         }
     }
@@ -670,20 +612,30 @@ private fun SubScreenHost(
     scr: Screen,
     vm: JustSeenViewModel,
 ) {
-    val state by vm.state.collectAsState()
     when (scr) {
         Screen.Home -> Unit
-        Screen.Search -> SearchScreen(state = state, vm = vm)
         is Screen.Detail -> DetailScreen(
-            state = state,
             mediaType = scr.mediaType,
             tmdbId = scr.tmdbId,
             vm = vm,
         )
-        Screen.Editor -> EditorScreen(state = state, vm = vm)
-        Screen.Report -> ReportScreen(state = state, vm = vm)
-        Screen.ReportPicker -> ReportPickerScreen(state = state, vm = vm)
-        Screen.Settings -> SettingsScreen(state = state, vm = vm)
+        Screen.Editor -> EditorScreen(vm = vm)
+        Screen.Search -> {
+            val state by vm.state.collectAsState()
+            SearchScreen(state = state, vm = vm)
+        }
+        Screen.Report -> {
+            val state by vm.state.collectAsState()
+            ReportScreen(state = state, vm = vm)
+        }
+        Screen.ReportPicker -> {
+            val state by vm.state.collectAsState()
+            ReportPickerScreen(state = state, vm = vm)
+        }
+        Screen.Settings -> {
+            val state by vm.state.collectAsState()
+            SettingsScreen(state = state, vm = vm)
+        }
     }
 }
 

@@ -288,6 +288,20 @@ data class ModalUiState(
 )
 
 @Immutable
+data class DetailUiSlice(
+    val mediaType: String = "",
+    val tmdbId: Long = 0L,
+    val movie: MovieEntry? = null,
+    val detailFromSearch: Boolean = false,
+)
+
+@Immutable
+data class EditorUiSlice(
+    val draft: DraftEntry = DraftEntry(),
+    val editorFromSearch: Boolean = false,
+)
+
+@Immutable
 data class ReportUiSlice(
     val scope: String = "all",
     val activeYear: Int = 0,

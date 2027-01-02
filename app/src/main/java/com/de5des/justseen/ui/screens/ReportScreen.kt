@@ -474,10 +474,10 @@ fun ReportScreen(
             targetState = snapshot,
             contentKey = { Triple(it.scope, it.year, it.month) },
             transitionSpec = {
-                val enterMs = if (reducedMotion) JsMotion.DUR_REDUCED_FADE else 180
-                val exitMs = if (reducedMotion) JsMotion.DUR_REDUCED_FADE else 140
-                fadeIn(tween(enterMs, easing = JsMotion.EaseOut)) togetherWith
-                    fadeOut(tween(exitMs, easing = JsMotion.EaseOut))
+                val enterMs = if (reducedMotion) JsMotion.DUR_REDUCED_FADE else JsMotion.DUR_NAV_ENTER
+                val exitMs = if (reducedMotion) JsMotion.DUR_REDUCED_FADE else JsMotion.DUR_NAV_EXIT
+                (fadeIn(tween(enterMs, easing = JsMotion.EaseOut)) togetherWith
+                    fadeOut(tween(exitMs, easing = JsMotion.EaseOut))) using null
             },
             modifier = Modifier
                 .weight(1f)
@@ -515,7 +515,9 @@ fun ReportScreen(
                         verticalArrangement = Arrangement.spacedBy(24.dp),
                     ) {
                         // Period Heading
-                        Column(verticalArrangement = Arrangement.spacedBy(5.dp)) {
+                        Column(
+                            verticalArrangement = Arrangement.spacedBy(5.dp),
+                        ) {
                             JsText(
                                 text = targetRep.periodTitle,
                                 style = TextStyle(
@@ -534,7 +536,9 @@ fun ReportScreen(
 
                         // Frameless Bold Dual KPI Pair
                         val kpiLineH = if (narrow) 34.sp else 40.sp
-                        Column(modifier = Modifier.fillMaxWidth()) {
+                        Column(
+                            modifier = Modifier.fillMaxWidth(),
+                        ) {
                             Row(
                                 modifier = Modifier
                                     .fillMaxWidth()
@@ -594,7 +598,9 @@ fun ReportScreen(
 
                         // Top Genres with GPU scaleX spring bars (zero relayout)
                         if (targetRep.topGenres.isNotEmpty()) {
-                            Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
+                            Column(
+                                verticalArrangement = Arrangement.spacedBy(12.dp),
+                            ) {
                                 JsText(text = "类型分布", style = JsType.Label)
                                 val maxG = targetRep.topGenres[0].count.coerceAtLeast(1)
                                 targetRep.topGenres.take(6).forEachIndexed { i, b ->
@@ -642,7 +648,9 @@ fun ReportScreen(
                         }
 
                         // Frameless 2-Column List: Directors & Decades
-                        Column(modifier = Modifier.fillMaxWidth()) {
+                        Column(
+                            modifier = Modifier.fillMaxWidth(),
+                        ) {
                             Box(modifier = Modifier.fillMaxWidth().height(1.dp).background(JsColors.LineHair))
                             Row(
                                 modifier = Modifier
