@@ -3,6 +3,12 @@
 All notable changes to **Just Seen** are documented in this file.  
 This project uses UTC Calendar Versioning (`YYYY.MM.DD-HHMMZ`).
 
+## [2027.01.02-1834Z]
+
+### Fixed
+- **System Edge-Swipe Back Flash-Back & Sub-Screen Transition Polish**: Refined `PredictiveBackHandler` (`shouldEngagePredictiveBack`) so OEM edge-swipe gestures that draw their own back arrow without emitting continuous live drag progress (e.g. ColorOS / Android 17) hand off immediately to the symmetric `AnimatedContent` exit transition, eliminating the 1-frame departing screen flash-back on release and matching the top-left Back button smoothly.
+- **Zero Black Frames & Zero Home Bleed-Through on Sub-Screen Pop**: Kept the underlying destination sub-screen 100% opaque during sub-screen to sub-screen transitions (e.g. Editor → Detail, Detail → Search, ReportPicker → Report) and locked gesture-dismissed screens at `alpha = 0` until disposal, removing intermediate black frames and subtle Home bleed-through.
+
 ## [2027.01.02-1822Z]
 
 ### Changed

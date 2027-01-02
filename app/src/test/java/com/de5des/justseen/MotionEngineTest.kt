@@ -3,7 +3,9 @@ package com.de5des.justseen
 import androidx.compose.animation.core.Spring
 import com.de5des.justseen.ui.motion.JsMotion
 import com.de5des.justseen.ui.motion.computePredictiveBackVisuals
+import com.de5des.justseen.ui.motion.shouldEngagePredictiveBack
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
 import org.junit.Assert.assertTrue
 import org.junit.Test
 
@@ -138,5 +140,15 @@ class MotionEngineTest {
         assertEquals(0.32f, rStart.dimAlpha, 1e-5f)
         assertEquals(0.16f, rMid.dimAlpha, 1e-5f)
         assertEquals(0f, rEnd.dimAlpha, 1e-5f)
+    }
+
+    @Test
+    fun shouldEngagePredictiveBack_filtersSingleOrTinyOemEvents() {
+        assertFalse(shouldEngagePredictiveBack(maxProgress = 0f, engagedEventCount = 0))
+        assertFalse(shouldEngagePredictiveBack(maxProgress = 0.02f, engagedEventCount = 5))
+        assertFalse(shouldEngagePredictiveBack(maxProgress = 0.25f, engagedEventCount = 1))
+        assertFalse(shouldEngagePredictiveBack(maxProgress = Float.NaN, engagedEventCount = 3))
+        assertTrue(shouldEngagePredictiveBack(maxProgress = JsMotion.BACK_ENGAGE_THRESHOLD, engagedEventCount = 2))
+        assertTrue(shouldEngagePredictiveBack(maxProgress = 0.35f, engagedEventCount = 8))
     }
 }

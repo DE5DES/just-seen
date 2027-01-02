@@ -38,8 +38,9 @@ object JsMotion {
     const val DUR_NAV_EXIT = 210
     const val DUR_REDUCED_FADE = 120
 
-    // Predictive back visual bounds
-    const val BACK_MAX_TRANSLATION_FRACTION = 0.28f
+    // Predictive back visual bounds (aligned with standard 12% pop translation for seamless handoff)
+    const val BACK_MAX_TRANSLATION_FRACTION = 0.14f
+    const val BACK_ENGAGE_THRESHOLD = 0.04f
     const val BACK_HOME_MIN_SCALE = 0.96f
     const val BACK_HOME_MAX_DIM_ALPHA = 0.32f
 
@@ -107,6 +108,18 @@ data class PredictiveBackVisuals(
     val scale: Float,
     val dimAlpha: Float,
 )
+
+/**
+ * Determines whether a system back gesture delivered genuine continuous drag progress
+ * (as opposed to OEM edge-swipe gestures that render their own arrow and emit 0-1 instant events on release).
+ */
+fun shouldEngagePredictiveBack(
+    maxProgress: Float,
+    engagedEventCount: Int,
+): Boolean {
+    if (maxProgress.isNaN()) return false
+    return engagedEventCount >= 2 && maxProgress >= JsMotion.BACK_ENGAGE_THRESHOLD
+}
 
 /**
  * Pure monotonic mapping from predictive back gesture progress [0f..1f] to layered foreground/background visuals.
