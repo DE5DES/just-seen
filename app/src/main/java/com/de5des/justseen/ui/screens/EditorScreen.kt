@@ -1,6 +1,7 @@
 package com.de5des.justseen.ui.screens
 
 import androidx.compose.foundation.background
+import androidx.compose.foundation.border
 import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
@@ -41,7 +42,7 @@ import com.de5des.justseen.ui.components.InsetRule
 import com.de5des.justseen.ui.components.JsText
 import com.de5des.justseen.ui.components.PosterImage
 import com.de5des.justseen.ui.components.SolidConcreteButton
-import com.de5des.justseen.ui.components.SolidRedButton
+import com.de5des.justseen.ui.components.SolidPrimaryButton
 import com.de5des.justseen.ui.theme.JsColors
 import com.de5des.justseen.ui.theme.JsRadii
 import com.de5des.justseen.ui.theme.JsType
@@ -229,7 +230,7 @@ fun EditorScreen(
                     }
                 }
 
-                SolidRedButton(
+                SolidPrimaryButton(
                     text = "保存记录",
                     onClick = vm::saveDraft,
                     modifier = Modifier.fillMaxWidth(),
@@ -247,7 +248,8 @@ fun EditorScreen(
                                 modifier = Modifier
                                     .fillMaxWidth()
                                     .clip(JsRadii.CtrlShape)
-                                    .background(JsColors.BloodRedDark)
+                                    .background(JsColors.AlertBg)
+                                    .border(1.dp, JsColors.LineStrong, JsRadii.CtrlShape)
                                     .padding(13.dp),
                             ) {
                                 JsText(
@@ -256,7 +258,7 @@ fun EditorScreen(
                                         fontSize = 12.5.sp,
                                         lineHeight = 19.sp,
                                         fontWeight = FontWeight.SemiBold,
-                                        color = JsColors.BloodRedInk,
+                                        color = JsColors.InkPrimary,
                                         textAlign = TextAlign.Center,
                                     ),
                                     modifier = Modifier.fillMaxWidth(),

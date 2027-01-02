@@ -70,7 +70,7 @@ import com.de5des.justseen.ui.components.LazyListFastScrubber
 import com.de5des.justseen.ui.components.NoticeBar
 import com.de5des.justseen.ui.components.PosterImage
 import com.de5des.justseen.ui.components.SolidConcreteButton
-import com.de5des.justseen.ui.components.SolidRedButton
+import com.de5des.justseen.ui.components.SolidPrimaryButton
 import com.de5des.justseen.ui.theme.JsColors
 import com.de5des.justseen.ui.theme.JsRadii
 import com.de5des.justseen.ui.theme.JsType
@@ -208,7 +208,7 @@ fun HomeScreen(
                                         .padding(top = 6.dp, end = 5.dp)
                                         .size(6.dp)
                                         .clip(CircleShape)
-                                        .background(JsColors.BloodRed),
+                                        .background(JsColors.Accent),
                                 )
                             }
                         }
@@ -306,7 +306,7 @@ fun HomeScreen(
                         style = JsType.Sub.copy(textAlign = TextAlign.Center),
                     )
                     if (state.movies.isEmpty()) {
-                        SolidRedButton(text = "去搜片", onClick = vm::openSearch)
+                        SolidPrimaryButton(text = "去搜片", onClick = vm::openSearch)
                     } else if (isFiltering) {
                         SolidConcreteButton(text = "显示全部", onClick = vm::resetHomeFilters)
                     }
@@ -448,7 +448,7 @@ private fun CenterTab(
                     style = TextStyle(
                         fontSize = if (compact) 11.5.sp else 12.sp,
                         fontWeight = FontWeight.Bold,
-                        color = if (active) JsColors.BloodRed else JsColors.InkMuted,
+                        color = if (active) JsColors.InkSecondary else JsColors.InkMuted,
                         fontFeatureSettings = "tnum",
                     ),
                     maxLines = 1,
@@ -461,7 +461,7 @@ private fun CenterTab(
                 .width(16.dp)
                 .height(2.5.dp)
                 .clip(RoundedCornerShape(1.5.dp))
-                .background(if (active) JsColors.BloodRed else Color.Transparent),
+                .background(if (active) JsColors.Accent else Color.Transparent),
         )
     }
 }
@@ -581,12 +581,12 @@ private fun TimelineRow(
                         Box(
                             modifier = Modifier
                                 .clip(JsRadii.InnerShape)
-                                .background(JsColors.BloodRed)
+                                .background(JsColors.Accent)
                                 .padding(horizontal = 6.dp, vertical = 1.5.dp),
                         ) {
                             JsText(
                                 text = cntTxt,
-                                style = TextStyle(fontSize = 11.sp, fontWeight = FontWeight.Bold, color = JsColors.InkPrimary),
+                                style = TextStyle(fontSize = 11.sp, fontWeight = FontWeight.Black, color = JsColors.OnAccent),
                                 maxLines = 1,
                             )
                         }

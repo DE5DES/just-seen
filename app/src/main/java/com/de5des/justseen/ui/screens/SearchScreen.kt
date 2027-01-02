@@ -1,6 +1,7 @@
 package com.de5des.justseen.ui.screens
 
 import androidx.compose.foundation.background
+import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.interaction.collectIsPressedAsState
@@ -60,7 +61,7 @@ import com.de5des.justseen.ui.components.NoticeBar
 import com.de5des.justseen.ui.components.PlainTextButton
 import com.de5des.justseen.ui.components.PosterImage
 import com.de5des.justseen.ui.components.SolidConcreteButton
-import com.de5des.justseen.ui.components.SolidRedButton
+import com.de5des.justseen.ui.components.SolidPrimaryButton
 import com.de5des.justseen.ui.theme.JsColors
 import com.de5des.justseen.ui.theme.JsRadii
 import com.de5des.justseen.ui.theme.JsType
@@ -140,7 +141,7 @@ fun SearchScreen(
                     if (state.searchQuery.isNotEmpty()) {
                         PlainTextButton(text = "清空", onClick = vm::clearSearchQuery)
                     }
-                    SolidRedButton(
+                    SolidPrimaryButton(
                         text = if (state.searching) "..." else "TMDB",
                         onClick = vm::startTmdbSearch,
                         contentPadding = PaddingValues(
@@ -158,7 +159,8 @@ fun SearchScreen(
                             .fillMaxWidth()
                             .padding(start = 16.dp, end = 16.dp, top = 10.dp)
                             .clip(JsRadii.CtrlShape)
-                            .background(JsColors.BloodRedDark)
+                            .background(JsColors.AlertBg)
+                            .border(1.dp, JsColors.LineStrong, JsRadii.CtrlShape)
                             .padding(horizontal = 14.dp, vertical = 10.dp),
                     ) {
                         JsText(
@@ -167,7 +169,7 @@ fun SearchScreen(
                                 fontSize = 12.5.sp,
                                 lineHeight = 19.sp,
                                 fontWeight = FontWeight.SemiBold,
-                                color = JsColors.BloodRedInk,
+                                color = JsColors.InkPrimary,
                             ),
                         )
                     }
@@ -203,7 +205,7 @@ fun SearchScreen(
                             horizontalArrangement = Arrangement.spacedBy(10.dp, Alignment.CenterHorizontally),
                             verticalAlignment = Alignment.CenterVertically,
                         ) {
-                            MinimalSpinner(color = JsColors.BloodRed)
+                            MinimalSpinner(color = JsColors.Accent)
                             JsText(text = "正在检索 TMDB...", style = JsType.Sub)
                         }
                     }
@@ -216,7 +218,7 @@ fun SearchScreen(
                             horizontalArrangement = Arrangement.spacedBy(10.dp, Alignment.CenterHorizontally),
                             verticalAlignment = Alignment.CenterVertically,
                         ) {
-                            MinimalSpinner(color = JsColors.BloodRed)
+                            MinimalSpinner(color = JsColors.Accent)
                             JsText(text = "正在加载影片资料...", style = JsType.Sub)
                         }
                     }
@@ -282,7 +284,7 @@ fun SearchScreen(
                                     )
                                 }
                                 state.rematchActive -> {
-                                    SolidRedButton(
+                                    SolidPrimaryButton(
                                         text = "去 TMDB 搜索「$qTrimmed」",
                                         onClick = vm::startTmdbSearch,
                                         modifier = Modifier.fillMaxWidth(),
@@ -290,7 +292,7 @@ fun SearchScreen(
                                 }
                                 localHits.isEmpty() -> {
                                     JsText(text = "本地片库未找到「$qTrimmed」", style = JsType.Sub.copy(textAlign = TextAlign.Center))
-                                    SolidRedButton(
+                                    SolidPrimaryButton(
                                         text = "去 TMDB 搜索「$qTrimmed」",
                                         onClick = vm::startTmdbSearch,
                                         modifier = Modifier.fillMaxWidth(),
@@ -424,12 +426,12 @@ private fun LocalSearchRow(
                         Box(
                             modifier = Modifier
                                 .clip(JsRadii.InnerShape)
-                                .background(JsColors.BloodRed)
+                                .background(JsColors.Accent)
                                 .padding(horizontal = 6.dp, vertical = 1.5.dp),
                         ) {
                             JsText(
                                 text = extra,
-                                style = TextStyle(fontSize = 11.sp, fontWeight = FontWeight.Bold, color = JsColors.InkPrimary),
+                                style = TextStyle(fontSize = 11.sp, fontWeight = FontWeight.Black, color = JsColors.OnAccent),
                             )
                         }
                     }
@@ -510,12 +512,12 @@ private fun TmdbResultRow(
                             Box(
                                 modifier = Modifier
                                     .clip(JsRadii.InnerShape)
-                                    .background(JsColors.BloodRed)
+                                    .background(JsColors.Accent)
                                     .padding(horizontal = 6.dp, vertical = 2.dp),
                             ) {
                                 JsText(
                                     text = "已看过",
-                                    style = TextStyle(fontSize = 11.sp, fontWeight = FontWeight.Bold, color = JsColors.InkPrimary),
+                                    style = TextStyle(fontSize = 11.sp, fontWeight = FontWeight.Black, color = JsColors.OnAccent),
                                 )
                             }
                         }

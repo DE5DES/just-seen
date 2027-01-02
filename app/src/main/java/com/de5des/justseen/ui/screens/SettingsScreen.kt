@@ -43,7 +43,7 @@ import com.de5des.justseen.ui.components.InsetRule
 import com.de5des.justseen.ui.components.JsText
 import com.de5des.justseen.ui.components.NoticeBar
 import com.de5des.justseen.ui.components.SolidConcreteButton
-import com.de5des.justseen.ui.components.SolidRedButton
+import com.de5des.justseen.ui.components.SolidPrimaryButton
 import com.de5des.justseen.ui.theme.JsColors
 import com.de5des.justseen.ui.theme.JsType
 import kotlin.math.max
@@ -118,8 +118,8 @@ fun SettingsScreen(
                             text = if (keyConfigured) "已配置" else "未设置",
                             style = TextStyle(
                                 fontSize = 13.sp,
-                                fontWeight = FontWeight.SemiBold,
-                                color = if (keyConfigured) JsColors.InkSecondary else JsColors.BloodRedInk,
+                                fontWeight = if (keyConfigured) FontWeight.SemiBold else FontWeight.Bold,
+                                color = if (keyConfigured) JsColors.InkSecondary else JsColors.InkPrimary,
                             ),
                         )
                     }
@@ -143,7 +143,7 @@ fun SettingsScreen(
                                 modifier = Modifier.fillMaxWidth(),
                                 horizontalArrangement = Arrangement.spacedBy(8.dp),
                             ) {
-                                SolidRedButton(
+                                SolidPrimaryButton(
                                     text = "保存",
                                     onClick = vm::saveSettings,
                                     contentPadding = PaddingValues(vertical = 11.dp),
@@ -195,7 +195,7 @@ fun SettingsScreen(
                                 modifier = Modifier.fillMaxWidth(),
                                 horizontalArrangement = Arrangement.spacedBy(8.dp),
                             ) {
-                                SolidRedButton(
+                                SolidPrimaryButton(
                                     text = "保存",
                                     onClick = vm::saveSettings,
                                     contentPadding = PaddingValues(vertical = 11.dp),
@@ -270,14 +270,14 @@ fun SettingsScreen(
                                     modifier = Modifier
                                         .size(6.dp)
                                         .clip(CircleShape)
-                                        .background(JsColors.BloodRed),
+                                        .background(JsColors.Accent),
                                 )
                                 JsText(
                                     text = "新版本 ${state.updateInfo.versionName}",
                                     style = TextStyle(
                                         fontSize = 13.sp,
                                         fontWeight = FontWeight.Bold,
-                                        color = JsColors.BloodRed,
+                                        color = JsColors.InkPrimary,
                                         fontFeatureSettings = "tnum",
                                     ),
                                 )

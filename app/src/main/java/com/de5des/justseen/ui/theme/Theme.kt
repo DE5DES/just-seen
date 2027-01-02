@@ -9,26 +9,27 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 
 /**
- * Frameless Black Concrete ("无框黑水泥 · 克制黑红") Design Tokens.
- * 100% solid surfaces, micro-rounded square geometry (4dp/5dp/3dp), phone default system font with elevated weights.
+ * Extreme Pure Monochrome ("极端纯黑白 · 无框极简") Design Tokens.
+ * 100% solid achromatic surfaces (#000000 / #FFFFFF + neutral gray steps), micro-rounded square geometry (4dp/5dp/3dp),
+ * phone default system font with elevated weights. Zero red, zero warm tint, zero transparency.
  */
 object JsColors {
-    val BgPure = Color(0xFF060608)
-    val BgWell = Color(0xFF101014)
-    val BgPanel = Color(0xFF16161B)
-    val BgActive = Color(0xFF1E1E25)
+    val BgPure = Color(0xFF000000)
+    val BgWell = Color(0xFF0D0D0D)
+    val BgPanel = Color(0xFF171717)
+    val BgActive = Color(0xFF242424)
 
-    val LineHair = Color(0xFF1D1D23)
-    val LineStrong = Color(0xFF2C2C35)
+    val LineHair = Color(0xFF1F1F1F)
+    val LineStrong = Color(0xFF333333)
 
-    val InkPrimary = Color(0xFFF4F2ED)
-    val InkSecondary = Color(0xFFAEACA6)
-    val InkTertiary = Color(0xFF82807A)
-    val InkMuted = Color(0xFF5A5854)
+    val InkPrimary = Color(0xFFFFFFFF)
+    val InkSecondary = Color(0xFFB3B3B3)
+    val InkTertiary = Color(0xFF808080)
+    val InkMuted = Color(0xFF525252)
 
-    val BloodRed = Color(0xFFD92332)
-    val BloodRedDark = Color(0xFF220A0E)
-    val BloodRedInk = Color(0xFFE86B74)
+    val Accent = Color(0xFFFFFFFF)
+    val OnAccent = Color(0xFF000000)
+    val AlertBg = Color(0xFF171717)
 }
 
 object JsRadii {

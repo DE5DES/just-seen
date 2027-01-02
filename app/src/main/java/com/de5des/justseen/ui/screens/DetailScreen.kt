@@ -273,7 +273,7 @@ fun DetailScreen(
                     }
                 }
 
-                // Single Sharp Crimson Primary Action Bar
+                // Single Inverted Pure-White Primary Action Bar
                 val ctaInteraction = remember { MutableInteractionSource() }
                 val ctaPressed = ctaInteraction.collectIsPressedAsState().value
                 Row(
@@ -281,7 +281,7 @@ fun DetailScreen(
                         .fillMaxWidth()
                         .height(48.dp)
                         .clip(JsRadii.CtrlShape)
-                        .background(JsColors.BloodRed)
+                        .background(JsColors.Accent)
                         .graphicsLayer { alpha = if (ctaPressed) 0.82f else 1f }
                         .clickable(interactionSource = ctaInteraction, indication = null) {
                             vm.startRewatchMovie(mediaType, tmdbId)
@@ -292,7 +292,7 @@ fun DetailScreen(
                 ) {
                     JsText(
                         text = ctaLabel,
-                        style = TextStyle(fontSize = 15.sp, fontWeight = FontWeight.Bold, color = JsColors.InkPrimary),
+                        style = TextStyle(fontSize = 15.sp, fontWeight = FontWeight.Black, color = JsColors.OnAccent),
                     )
                     Row(
                         horizontalArrangement = Arrangement.spacedBy(8.dp),
@@ -302,12 +302,12 @@ fun DetailScreen(
                             text = countNote,
                             style = TextStyle(
                                 fontSize = 12.5.sp,
-                                fontWeight = FontWeight.SemiBold,
-                                color = JsColors.InkPrimary.copy(alpha = 0.86f),
+                                fontWeight = FontWeight.Bold,
+                                color = JsColors.OnAccent.copy(alpha = 0.68f),
                                 fontFeatureSettings = "tnum",
                             ),
                         )
-                        IconArrowRight(color = JsColors.InkPrimary)
+                        IconArrowRight(color = JsColors.OnAccent)
                     }
                 }
 
@@ -440,7 +440,7 @@ fun DetailScreen(
                     ) {
                         JsText(
                             text = "从片库删除",
-                            style = TextStyle(fontSize = 13.5.sp, fontWeight = FontWeight.Bold, color = JsColors.BloodRedInk),
+                            style = TextStyle(fontSize = 13.5.sp, fontWeight = FontWeight.Bold, color = JsColors.InkTertiary),
                         )
                     }
                 }

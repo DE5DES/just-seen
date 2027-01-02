@@ -138,7 +138,7 @@ fun BackIconButton(
 }
 
 @Composable
-fun SolidRedButton(
+fun SolidPrimaryButton(
     text: String,
     onClick: () -> Unit,
     modifier: Modifier = Modifier,
@@ -150,7 +150,7 @@ fun SolidRedButton(
     Box(
         modifier = modifier
             .clip(JsRadii.CtrlShape)
-            .background(JsColors.BloodRed)
+            .background(JsColors.Accent)
             .graphicsLayer { alpha = if (pressed) 0.80f else 1f }
             .clickable(interactionSource = interaction, indication = null, onClick = onClick)
             .padding(contentPadding),
@@ -160,8 +160,8 @@ fun SolidRedButton(
             text = text,
             style = TextStyle(
                 fontSize = fontSizeSp.sp,
-                fontWeight = FontWeight.Bold,
-                color = JsColors.InkPrimary,
+                fontWeight = FontWeight.Black,
+                color = JsColors.OnAccent,
             ),
             maxLines = 1,
         )
@@ -240,7 +240,7 @@ fun FilterChip(
     val interaction = remember { MutableInteractionSource() }
     val pressed by interaction.collectIsPressedAsState()
     val bg = when {
-        active -> JsColors.BloodRed
+        active -> JsColors.Accent
         pressed -> JsColors.BgActive
         else -> JsColors.BgWell
     }
@@ -260,8 +260,8 @@ fun FilterChip(
             text = text,
             style = TextStyle(
                 fontSize = if (compact) 12.5.sp else 13.sp,
-                fontWeight = if (active) FontWeight.Bold else FontWeight.SemiBold,
-                color = if (active) JsColors.InkPrimary else JsColors.InkSecondary,
+                fontWeight = if (active) FontWeight.Black else FontWeight.SemiBold,
+                color = if (active) JsColors.OnAccent else JsColors.InkSecondary,
             ),
             maxLines = 1,
         )
@@ -306,7 +306,7 @@ fun ConcreteTextField(
             onValueChange = onValueChange,
             singleLine = true,
             textStyle = textStyle,
-            cursorBrush = SolidColor(JsColors.BloodRed),
+            cursorBrush = SolidColor(JsColors.Accent),
             visualTransformation = if (secure) PasswordVisualTransformation() else VisualTransformation.None,
             keyboardOptions = KeyboardOptions(
                 autoCorrectEnabled = false,
@@ -367,7 +367,7 @@ private fun DualToggleItem(
         modifier = modifier
             .fillMaxHeight()
             .clip(JsRadii.InnerShape)
-            .background(if (active) JsColors.BloodRed else JsColors.BgWell)
+            .background(if (active) JsColors.Accent else JsColors.BgWell)
             .graphicsLayer { alpha = if (pressed) 0.80f else 1f }
             .clickable(interactionSource = interaction, indication = null, onClick = onClick),
         contentAlignment = Alignment.Center,
@@ -376,8 +376,8 @@ private fun DualToggleItem(
             text = label,
             style = TextStyle(
                 fontSize = 13.5.sp,
-                fontWeight = if (active) FontWeight.Bold else FontWeight.SemiBold,
-                color = if (active) JsColors.InkPrimary else JsColors.InkTertiary,
+                fontWeight = if (active) FontWeight.Black else FontWeight.SemiBold,
+                color = if (active) JsColors.OnAccent else JsColors.InkTertiary,
             ),
             maxLines = 1,
         )
@@ -386,7 +386,7 @@ private fun DualToggleItem(
 
 @Composable
 fun MinimalSpinner(
-    color: Color = JsColors.BloodRed,
+    color: Color = JsColors.Accent,
     size: Dp = 18.dp,
     strokeWidth: Dp = 2.dp,
 ) {
@@ -531,7 +531,7 @@ fun UpdateModal(
             Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
                 JsText(
                     text = "发现新版本",
-                    style = TextStyle(fontSize = 12.sp, fontWeight = FontWeight.Bold, color = JsColors.BloodRed),
+                    style = TextStyle(fontSize = 12.sp, fontWeight = FontWeight.Bold, color = JsColors.InkSecondary),
                 )
                 JsText(
                     text = info.versionName,
@@ -556,7 +556,7 @@ fun UpdateModal(
                 modifier = Modifier.padding(top = 4.dp),
                 verticalArrangement = Arrangement.spacedBy(9.dp),
             ) {
-                SolidRedButton(
+                SolidPrimaryButton(
                     text = "前往下载",
                     onClick = onDownload,
                     modifier = Modifier.fillMaxWidth(),
@@ -623,7 +623,7 @@ fun ConfirmDeleteModal(
                     onClick = onDismiss,
                     modifier = Modifier.weight(1f),
                 )
-                SolidRedButton(
+                SolidPrimaryButton(
                     text = "删除",
                     onClick = onConfirm,
                     modifier = Modifier.weight(1f),
@@ -884,7 +884,7 @@ private fun BoxScope.FastScrubberOverlay(
                     .width(if (dragging) 5.dp else 3.dp)
                     .height(thumbH)
                     .clip(RoundedCornerShape(2.5.dp))
-                    .background(if (dragging) JsColors.BloodRed else JsColors.InkTertiary),
+                    .background(if (dragging) JsColors.Accent else JsColors.InkTertiary),
             )
         }
     }

@@ -183,7 +183,7 @@ fun ReportScreen(
                                 .width(segW)
                                 .fillMaxHeight()
                                 .clip(JsRadii.InnerShape)
-                                .background(JsColors.BloodRed),
+                                .background(JsColors.Accent),
                         )
                         Row(modifier = Modifier.fillMaxSize()) {
                             ScopeRailTab("月度", state.reportScope == "month", { vm.setReportScope("month") }, Modifier.weight(1f))
@@ -282,7 +282,7 @@ fun ReportScreen(
                                                             .weight(1f)
                                                             .height(36.dp)
                                                             .clip(JsRadii.InnerShape)
-                                                            .background(if (active) JsColors.BloodRed else JsColors.BgPanel)
+                                                            .background(if (active) JsColors.Accent else JsColors.BgPanel)
                                                             .clickable(
                                                                 interactionSource = remember { MutableInteractionSource() },
                                                                 indication = null,
@@ -293,8 +293,8 @@ fun ReportScreen(
                                                             text = "$yVal",
                                                             style = TextStyle(
                                                                 fontSize = 13.5.sp,
-                                                                fontWeight = if (active) FontWeight.Bold else FontWeight.SemiBold,
-                                                                color = JsColors.InkPrimary,
+                                                                fontWeight = if (active) FontWeight.Black else FontWeight.SemiBold,
+                                                                color = if (active) JsColors.OnAccent else JsColors.InkPrimary,
                                                                 fontFeatureSettings = "tnum",
                                                             ),
                                                         )
@@ -358,7 +358,7 @@ fun ReportScreen(
                                                         .clip(JsRadii.InnerShape)
                                                         .background(
                                                             when {
-                                                                isSel -> JsColors.BloodRed
+                                                                isSel -> JsColors.Accent
                                                                 hasData -> JsColors.BgPanel
                                                                 else -> JsColors.BgPure
                                                             },
@@ -380,12 +380,13 @@ fun ReportScreen(
                                                         style = TextStyle(
                                                             fontSize = 13.sp,
                                                             fontWeight = when {
-                                                                isSel -> FontWeight.Bold
+                                                                isSel -> FontWeight.Black
                                                                 hasData -> FontWeight.SemiBold
                                                                 else -> FontWeight.Medium
                                                             },
                                                             color = when {
-                                                                isSel || hasData -> JsColors.InkPrimary
+                                                                isSel -> JsColors.OnAccent
+                                                                hasData -> JsColors.InkPrimary
                                                                 else -> JsColors.InkMuted
                                                             },
                                                             fontFeatureSettings = "tnum",
@@ -527,10 +528,10 @@ fun ReportScreen(
                             rep.topGenres.take(6).forEachIndexed { i, b ->
                                 val frac = (b.count.toFloat() / maxG.toFloat()).coerceIn(0.02f, 1f)
                                 val barColor = when (i) {
-                                    0 -> JsColors.BloodRed
-                                    1 -> JsColors.InkPrimary
-                                    2 -> JsColors.InkSecondary
-                                    else -> JsColors.InkTertiary
+                                    0 -> JsColors.InkPrimary
+                                    1 -> JsColors.InkSecondary
+                                    2 -> JsColors.InkTertiary
+                                    else -> JsColors.InkMuted
                                 }
                                 Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
                                     Row(
@@ -690,12 +691,12 @@ fun ReportScreen(
                                         Box(
                                             modifier = Modifier
                                                 .clip(JsRadii.InnerShape)
-                                                .background(JsColors.BloodRed)
+                                                .background(JsColors.Accent)
                                                 .padding(horizontal = 6.dp, vertical = 1.5.dp),
                                         ) {
                                             JsText(
                                                 text = "自选",
-                                                style = TextStyle(fontSize = 10.5.sp, fontWeight = FontWeight.Bold, color = JsColors.InkPrimary),
+                                                style = TextStyle(fontSize = 10.5.sp, fontWeight = FontWeight.Black, color = JsColors.OnAccent),
                                             )
                                         }
                                     }
@@ -781,8 +782,8 @@ private fun ScopeRailTab(
             text = label,
             style = TextStyle(
                 fontSize = 13.5.sp,
-                fontWeight = if (active) FontWeight.Bold else FontWeight.SemiBold,
-                color = if (active) JsColors.InkPrimary else JsColors.InkTertiary,
+                fontWeight = if (active) FontWeight.Black else FontWeight.SemiBold,
+                color = if (active) JsColors.OnAccent else JsColors.InkTertiary,
             ),
         )
     }

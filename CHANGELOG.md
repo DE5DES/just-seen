@@ -3,6 +3,13 @@
 All notable changes to **Just Seen** are documented in this file.  
 This project uses UTC Calendar Versioning (`YYYY.MM.DD-HHMMZ`).
 
+## [2027.01.02-0712Z]
+
+### Changed
+- **Extreme Pure Monochrome Overhaul (`#000000` / `#FFFFFF`)**: Removed all crimson (`#D92332`) and warm paper tints across the entire app, adopting an extreme pure black-and-white achromatic palette (`#000000 / #0D0D0D / #171717 / #242424` surfaces, `#FFFFFF / #B3B3B3 / #808080 / #525252` inks) so original-language movie posters remain the sole source of color on screen.
+- **High-Contrast Inverted White Focus Controls**: Unified all primary CTAs, active segmented tabs, selected date cells, watched/multi-watch badges, and picker indices into pure-white (`#FFFFFF`) blocks with crisp pure-black (`#000000`) bold typography, and updated Report genre bars & native 9:16 PNG export (`ReportImageExporter`) to a 4-step achromatic grayscale ramp.
+- **Pure Black & White "Popcorn Brain" App Icon**: Redrew the flat minimalist A1 Popcorn Brain launcher icon in strict pure black and pure white (with a crisp high-contrast double-cut rim), regenerating all adaptive, round, legacy, and Android 13+ monochrome `mipmap-*` WebP assets.
+
 ## [2027.01.01-1753Z]
 
 ### Changed

@@ -130,8 +130,8 @@ fun ReportPickerScreen(
                                 text = "${picks.size}/6",
                                 style = TextStyle(
                                     fontSize = 13.5.sp,
-                                    fontWeight = FontWeight.Bold,
-                                    color = JsColors.BloodRed,
+                                    fontWeight = FontWeight.Black,
+                                    color = JsColors.InkPrimary,
                                     fontFeatureSettings = "tnum",
                                 ),
                             )
@@ -176,7 +176,7 @@ fun ReportPickerScreen(
                         SolidConcreteButton(
                             text = "恢复默认",
                             onClick = vm::resetReportPosterPicks,
-                            textColor = JsColors.BloodRedInk,
+                            textColor = JsColors.InkPrimary,
                             fontSizeSp = 12.5f,
                             contentPadding = PaddingValues(
                                 horizontal = if (narrow) 10.dp else 12.dp,
@@ -213,7 +213,7 @@ fun ReportPickerScreen(
                                         .height(51.dp)
                                         .clip(JsRadii.InnerShape)
                                         .background(JsColors.BgPanel)
-                                        .border(1.5.dp, JsColors.BloodRed, JsRadii.InnerShape)
+                                        .border(1.5.dp, JsColors.Accent, JsRadii.InnerShape)
                                         .clickable(
                                             interactionSource = remember { MutableInteractionSource() },
                                             indication = null,
@@ -227,15 +227,15 @@ fun ReportPickerScreen(
                                             .align(Alignment.TopEnd)
                                             .size(16.dp)
                                             .clip(RoundedCornerShape(2.dp))
-                                            .background(JsColors.BloodRed),
+                                            .background(JsColors.Accent),
                                         contentAlignment = Alignment.Center,
                                     ) {
                                         JsText(
                                             text = "${idx + 1}",
                                             style = TextStyle(
                                                 fontSize = 10.sp,
-                                                fontWeight = FontWeight.Bold,
-                                                color = JsColors.InkPrimary,
+                                                fontWeight = FontWeight.Black,
+                                                color = JsColors.OnAccent,
                                                 fontFeatureSettings = "tnum",
                                             ),
                                         )
@@ -313,7 +313,7 @@ fun ReportPickerScreen(
                                 .clip(JsRadii.PosterShape)
                                 .background(JsColors.BgWell)
                                 .then(
-                                    if (selected) Modifier.border(2.dp, JsColors.BloodRed, JsRadii.PosterShape)
+                                    if (selected) Modifier.border(2.dp, JsColors.Accent, JsRadii.PosterShape)
                                     else Modifier,
                                 )
                                 .graphicsLayer { alpha = if (pressed) 0.78f else 1f }
@@ -336,15 +336,15 @@ fun ReportPickerScreen(
                                         .padding(4.dp)
                                         .size(22.dp)
                                         .clip(JsRadii.InnerShape)
-                                        .background(JsColors.BloodRed),
+                                        .background(JsColors.Accent),
                                     contentAlignment = Alignment.Center,
                                 ) {
                                     JsText(
                                         text = "$order",
                                         style = TextStyle(
                                             fontSize = 12.sp,
-                                            fontWeight = FontWeight.Bold,
-                                            color = JsColors.InkPrimary,
+                                            fontWeight = FontWeight.Black,
+                                            color = JsColors.OnAccent,
                                             fontFeatureSettings = "tnum",
                                         ),
                                     )

@@ -29,8 +29,7 @@ import kotlin.math.max
 import kotlin.math.min
 
 /**
- * 1080x1920 (9:16) Frameless Black Concrete report poster renderer & MediaStore gallery exporter.
- * Ported 1:1 from ReportExporterModule.kt to preserve identical visual quality.
+ * 1080x1920 (9:16) Extreme Pure Monochrome report poster renderer & MediaStore gallery exporter.
  */
 class ReportImageExporter(
     private val context: Context,
@@ -50,15 +49,14 @@ class ReportImageExporter(
         val bmp = Bitmap.createBitmap(w, h, Bitmap.Config.ARGB_8888)
         val canvas = Canvas(bmp)
 
-        val cBg = Color.parseColor("#060608")
-        val cWell = Color.parseColor("#101014")
-        val cPanel = Color.parseColor("#16161B")
-        val cLine = Color.parseColor("#1D1D23")
-        val cWhite = Color.parseColor("#F4F2ED")
-        val cSub = Color.parseColor("#AEACA6")
-        val cTert = Color.parseColor("#82807A")
-        val cMuted = Color.parseColor("#5A5854")
-        val cRed = Color.parseColor("#D92332")
+        val cBg = Color.parseColor("#000000")
+        val cWell = Color.parseColor("#0D0D0D")
+        val cPanel = Color.parseColor("#171717")
+        val cLine = Color.parseColor("#1F1F1F")
+        val cWhite = Color.parseColor("#FFFFFF")
+        val cSub = Color.parseColor("#B3B3B3")
+        val cTert = Color.parseColor("#808080")
+        val cMuted = Color.parseColor("#525252")
 
         canvas.drawColor(cBg)
 
@@ -194,10 +192,10 @@ class ReportImageExporter(
                 val ratio = item.count.toFloat() / maxVal.toFloat()
                 val fillW = max(16f, contentW * ratio)
                 fillPaint.color = when (i) {
-                    0 -> cRed
-                    1 -> cWhite
-                    2 -> cSub
-                    else -> cTert
+                    0 -> cWhite
+                    1 -> cSub
+                    2 -> cTert
+                    else -> cMuted
                 }
                 canvas.drawRoundRect(RectF(padX, barTop, padX + fillW, barTop + barH), barRadius, barRadius, fillPaint)
 
