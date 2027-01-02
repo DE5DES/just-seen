@@ -150,8 +150,8 @@ fun SolidPrimaryButton(
     Box(
         modifier = modifier
             .clip(JsRadii.CtrlShape)
-            .background(JsColors.Accent)
-            .graphicsLayer { alpha = if (pressed) 0.80f else 1f }
+            .background(if (pressed) JsColors.BgActive else JsColors.BgCta)
+            .border(1.2.dp, JsColors.Accent, JsRadii.CtrlShape)
             .clickable(interactionSource = interaction, indication = null, onClick = onClick)
             .padding(contentPadding),
         contentAlignment = Alignment.Center,
@@ -161,7 +161,7 @@ fun SolidPrimaryButton(
             style = TextStyle(
                 fontSize = fontSizeSp.sp,
                 fontWeight = FontWeight.Black,
-                color = JsColors.OnAccent,
+                color = JsColors.InkPrimary,
             ),
             maxLines = 1,
         )
@@ -240,15 +240,19 @@ fun FilterChip(
     val interaction = remember { MutableInteractionSource() }
     val pressed by interaction.collectIsPressedAsState()
     val bg = when {
-        active -> JsColors.Accent
         pressed -> JsColors.BgActive
+        active -> JsColors.BgControlActive
         else -> JsColors.BgWell
     }
     Box(
         modifier = Modifier
             .clip(JsRadii.CtrlShape)
             .background(bg)
-            .graphicsLayer { alpha = if (active && pressed) 0.80f else 1f }
+            .border(
+                width = if (active) 1.1.dp else 1.dp,
+                color = if (active) JsColors.Accent else JsColors.LineHair,
+                shape = JsRadii.CtrlShape,
+            )
             .clickable(interactionSource = interaction, indication = null, onClick = onClick)
             .padding(
                 horizontal = if (compact) 12.dp else 13.dp,
@@ -261,7 +265,7 @@ fun FilterChip(
             style = TextStyle(
                 fontSize = if (compact) 12.5.sp else 13.sp,
                 fontWeight = if (active) FontWeight.Black else FontWeight.SemiBold,
-                color = if (active) JsColors.OnAccent else JsColors.InkSecondary,
+                color = if (active) JsColors.InkPrimary else JsColors.InkSecondary,
             ),
             maxLines = 1,
         )
@@ -336,6 +340,7 @@ fun DualConcreteToggle(
             .height(40.dp)
             .clip(JsRadii.CtrlShape)
             .background(JsColors.BgWell)
+            .border(1.dp, JsColors.LineHair, JsRadii.CtrlShape)
             .padding(3.dp),
         horizontalArrangement = Arrangement.spacedBy(3.dp),
     ) {
@@ -363,12 +368,21 @@ private fun DualToggleItem(
 ) {
     val interaction = remember { MutableInteractionSource() }
     val pressed by interaction.collectIsPressedAsState()
+    val bg = when {
+        active && pressed -> JsColors.BgActive
+        active -> JsColors.BgControlActive
+        pressed -> JsColors.BgPanel
+        else -> Color.Transparent
+    }
     Box(
         modifier = modifier
             .fillMaxHeight()
             .clip(JsRadii.InnerShape)
-            .background(if (active) JsColors.Accent else JsColors.BgWell)
-            .graphicsLayer { alpha = if (pressed) 0.80f else 1f }
+            .background(bg)
+            .then(
+                if (active) Modifier.border(1.2.dp, JsColors.Accent, JsRadii.InnerShape)
+                else Modifier,
+            )
             .clickable(interactionSource = interaction, indication = null, onClick = onClick),
         contentAlignment = Alignment.Center,
     ) {
@@ -377,7 +391,7 @@ private fun DualToggleItem(
             style = TextStyle(
                 fontSize = 13.5.sp,
                 fontWeight = if (active) FontWeight.Black else FontWeight.SemiBold,
-                color = if (active) JsColors.OnAccent else JsColors.InkTertiary,
+                color = if (active) JsColors.InkPrimary else JsColors.InkTertiary,
             ),
             maxLines = 1,
         )

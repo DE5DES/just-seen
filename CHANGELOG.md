@@ -3,6 +3,13 @@
 All notable changes to **Just Seen** are documented in this file.  
 This project uses UTC Calendar Versioning (`YYYY.MM.DD-HHMMZ`).
 
+## [2027.01.02-0730Z]
+
+### Changed
+- **Eliminated Large Solid-White Blocks (Outlined Dark Focus Controls)**: Replaced large solid-white (`#FFFFFF`) primary CTA bars, segmented scope sliders, dual toggles, filter chips, and active calendar cells with deep black/charcoal fills (`#0A0A0A` / `#171717`), crisp `1.1–1.2dp` pure-white borders, and bold pure-white text/icons (`#FFFFFF`) for comfortable OLED contrast without blinding white slabs. Solid white is now reserved strictly for tiny micro-anchors (tab underline, update dot, `已看过` / `2刷` / `自选` micro-badges, picker indices, and active scrubber thumb).
+- **Ring-Free Single-Cut Pure B&W App Icon**: Removed the leftover double outer skull ring from the pure black-and-white A1 "Popcorn Brain" launcher icon, leaving a single clean black curved cut line between the popcorn and skull across all `mipmap-*` adaptive, round, legacy, and Android 13+ monochrome assets.
+- **100% Native System Typography Confirmed**: Kept zero bundled custom font files to preserve native Android font consistency and the ultra-lightweight ~1.37 MB APK footprint.
+
 ## [2027.01.02-0712Z]
 
 ### Changed

@@ -1,6 +1,7 @@
 package com.de5des.justseen.ui.screens
 
 import androidx.compose.foundation.background
+import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.interaction.collectIsPressedAsState
@@ -273,7 +274,7 @@ fun DetailScreen(
                     }
                 }
 
-                // Single Inverted Pure-White Primary Action Bar
+                // Single Outlined Monochrome Primary Action Bar (Direction A: zero large white block)
                 val ctaInteraction = remember { MutableInteractionSource() }
                 val ctaPressed = ctaInteraction.collectIsPressedAsState().value
                 Row(
@@ -281,8 +282,8 @@ fun DetailScreen(
                         .fillMaxWidth()
                         .height(48.dp)
                         .clip(JsRadii.CtrlShape)
-                        .background(JsColors.Accent)
-                        .graphicsLayer { alpha = if (ctaPressed) 0.82f else 1f }
+                        .background(if (ctaPressed) JsColors.BgActive else JsColors.BgCta)
+                        .border(1.2.dp, JsColors.Accent, JsRadii.CtrlShape)
                         .clickable(interactionSource = ctaInteraction, indication = null) {
                             vm.startRewatchMovie(mediaType, tmdbId)
                         }
@@ -292,7 +293,7 @@ fun DetailScreen(
                 ) {
                     JsText(
                         text = ctaLabel,
-                        style = TextStyle(fontSize = 15.sp, fontWeight = FontWeight.Black, color = JsColors.OnAccent),
+                        style = TextStyle(fontSize = 15.sp, fontWeight = FontWeight.Black, color = JsColors.InkPrimary),
                     )
                     Row(
                         horizontalArrangement = Arrangement.spacedBy(8.dp),
@@ -303,11 +304,11 @@ fun DetailScreen(
                             style = TextStyle(
                                 fontSize = 12.5.sp,
                                 fontWeight = FontWeight.Bold,
-                                color = JsColors.OnAccent.copy(alpha = 0.68f),
+                                color = JsColors.InkSecondary,
                                 fontFeatureSettings = "tnum",
                             ),
                         )
-                        IconArrowRight(color = JsColors.OnAccent)
+                        IconArrowRight(color = JsColors.InkPrimary)
                     }
                 }
 

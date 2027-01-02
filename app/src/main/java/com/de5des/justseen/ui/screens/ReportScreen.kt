@@ -3,6 +3,7 @@ package com.de5des.justseen.ui.screens
 import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.animation.core.spring
 import androidx.compose.foundation.background
+import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.interaction.MutableInteractionSource
@@ -175,6 +176,7 @@ fun ReportScreen(
                             .height(38.dp)
                             .clip(JsRadii.CtrlShape)
                             .background(JsColors.BgWell)
+                            .border(1.dp, JsColors.LineHair, JsRadii.CtrlShape)
                             .padding(3.dp),
                     ) {
                         Box(
@@ -183,7 +185,8 @@ fun ReportScreen(
                                 .width(segW)
                                 .fillMaxHeight()
                                 .clip(JsRadii.InnerShape)
-                                .background(JsColors.Accent),
+                                .background(JsColors.BgControlActive)
+                                .border(1.2.dp, JsColors.Accent, JsRadii.InnerShape),
                         )
                         Row(modifier = Modifier.fillMaxSize()) {
                             ScopeRailTab("月度", state.reportScope == "month", { vm.setReportScope("month") }, Modifier.weight(1f))
@@ -282,7 +285,11 @@ fun ReportScreen(
                                                             .weight(1f)
                                                             .height(36.dp)
                                                             .clip(JsRadii.InnerShape)
-                                                            .background(if (active) JsColors.Accent else JsColors.BgPanel)
+                                                            .background(if (active) JsColors.BgControlActive else JsColors.BgPanel)
+                                                            .then(
+                                                                if (active) Modifier.border(1.2.dp, JsColors.Accent, JsRadii.InnerShape)
+                                                                else Modifier,
+                                                            )
                                                             .clickable(
                                                                 interactionSource = remember { MutableInteractionSource() },
                                                                 indication = null,
@@ -294,7 +301,7 @@ fun ReportScreen(
                                                             style = TextStyle(
                                                                 fontSize = 13.5.sp,
                                                                 fontWeight = if (active) FontWeight.Black else FontWeight.SemiBold,
-                                                                color = if (active) JsColors.OnAccent else JsColors.InkPrimary,
+                                                                color = if (active) JsColors.InkPrimary else JsColors.InkSecondary,
                                                                 fontFeatureSettings = "tnum",
                                                             ),
                                                         )
@@ -320,7 +327,11 @@ fun ReportScreen(
                                         Box(
                                             modifier = Modifier
                                                 .clip(JsRadii.InnerShape)
-                                                .background(if (activeY) JsColors.BgActive else JsColors.BgPanel)
+                                                .background(if (activeY) JsColors.BgControlActive else JsColors.BgPanel)
+                                                .then(
+                                                    if (activeY) Modifier.border(1.dp, JsColors.Accent, JsRadii.InnerShape)
+                                                    else Modifier,
+                                                )
                                                 .clickable(
                                                     interactionSource = remember { MutableInteractionSource() },
                                                     indication = null,
@@ -358,10 +369,14 @@ fun ReportScreen(
                                                         .clip(JsRadii.InnerShape)
                                                         .background(
                                                             when {
-                                                                isSel -> JsColors.Accent
+                                                                isSel -> JsColors.BgControlActive
                                                                 hasData -> JsColors.BgPanel
                                                                 else -> JsColors.BgPure
                                                             },
+                                                        )
+                                                        .then(
+                                                            if (isSel) Modifier.border(1.2.dp, JsColors.Accent, JsRadii.InnerShape)
+                                                            else Modifier,
                                                         )
                                                         .then(
                                                             if (hasData || isSel) {
@@ -385,8 +400,8 @@ fun ReportScreen(
                                                                 else -> FontWeight.Medium
                                                             },
                                                             color = when {
-                                                                isSel -> JsColors.OnAccent
-                                                                hasData -> JsColors.InkPrimary
+                                                                isSel -> JsColors.InkPrimary
+                                                                hasData -> JsColors.InkSecondary
                                                                 else -> JsColors.InkMuted
                                                             },
                                                             fontFeatureSettings = "tnum",
@@ -783,7 +798,7 @@ private fun ScopeRailTab(
             style = TextStyle(
                 fontSize = 13.5.sp,
                 fontWeight = if (active) FontWeight.Black else FontWeight.SemiBold,
-                color = if (active) JsColors.OnAccent else JsColors.InkTertiary,
+                color = if (active) JsColors.InkPrimary else JsColors.InkTertiary,
             ),
         )
     }

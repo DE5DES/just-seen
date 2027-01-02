@@ -15,8 +15,10 @@ import androidx.compose.ui.unit.sp
  */
 object JsColors {
     val BgPure = Color(0xFF000000)
+    val BgCta = Color(0xFF0A0A0A)
     val BgWell = Color(0xFF0D0D0D)
     val BgPanel = Color(0xFF171717)
+    val BgControlActive = Color(0xFF171717)
     val BgActive = Color(0xFF242424)
 
     val LineHair = Color(0xFF1F1F1F)
