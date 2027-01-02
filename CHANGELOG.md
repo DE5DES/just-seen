@@ -3,6 +3,13 @@
 All notable changes to **Just Seen** are documented in this file.  
 This project uses UTC Calendar Versioning (`YYYY.MM.DD-HHMMZ`).
 
+## [2027.01.02-1822Z]
+
+### Changed
+- **5-Layer UI Fluidity & Runtime Architecture Overhaul**: Enabled R8 Full Mode with embedded ART Baseline Profile (`androidx.profileinstaller` + `baseline-prof.txt`) and Compose Compiler stability config (`0` unstable core models/composables); upgraded to a singleton hardware-accelerated Coil `ImageLoader` (`allowHardware(true)` + exact-pixel downsampling + direction-aware viewport prefetcher + shared `OkHttpClient`); moved library filtering, sorting, and report aggregation off the main thread into `@Immutable` derived `StateFlow` slices with zero-allocation lookups and off-main poster reconciliation.
+- **Zero-Recomposition Scrubber, Report Rail & Layered Root**: Decoupled `FastScrubberOverlay`, `ReportScopeRail`, and `Icons` (`drawWithCache`) from hot recomposition paths, upgraded `SearchScreen` to `LazyColumn`, and isolated `JustSeenRoot` into independent Home / Overlay / Modal layers so navigating, searching, or showing toasts triggers zero Home recompositions.
+- **Physics Motion Engine, Predictive Back & Haptics**: Introduced unified `JsMotion` tokens (Apple spring physics + ease-out curves), native Android `PredictiveBackHandler` gesture transitions, zero-flash detail poster handoff via `placeholderMemoryCacheKey`, full `Reduced Motion` accessibility support, and subtle API 30+ `VibrationEffect.Composition` tactile feedback.
+
 ## [2027.01.02-0730Z]
 
 ### Changed

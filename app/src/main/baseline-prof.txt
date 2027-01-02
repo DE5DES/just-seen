@@ -1,0 +1,98 @@
+# Just Seen Baseline Profile (HRF)
+# Covers cold start, library boot, 900+ poster grid scrolling, report/search hot paths,
+# Jetpack Compose runtime/layout, Coil image pipeline, and kotlinx.serialization JSON.
+
+# App startup & lifecycle
+Lcom/de5des/justseen/JustSeenApp;
+HSPLcom/de5des/justseen/JustSeenApp;->**(**)**
+Lcom/de5des/justseen/MainActivity;
+HSPLcom/de5des/justseen/MainActivity;->**(**)**
+Lcom/de5des/justseen/MainActivityKt;
+HSPLcom/de5des/justseen/MainActivityKt;->**(**)**
+
+# ViewModel & local JSON storage
+Lcom/de5des/justseen/ui/JustSeenViewModel;
+HSPLcom/de5des/justseen/ui/JustSeenViewModel;->**(**)**
+Lcom/de5des/justseen/ui/AppUiState;
+HSPLcom/de5des/justseen/ui/AppUiState;->**(**)**
+Lcom/de5des/justseen/data/AppStorage;
+HSPLcom/de5des/justseen/data/AppStorage;->**(**)**
+
+# Core models & serializers
+Lcom/de5des/justseen/model/MovieEntry;
+HSPLcom/de5des/justseen/model/MovieEntry;->**(**)**
+Lcom/de5des/justseen/model/MovieEntry$$serializer;
+HSPLcom/de5des/justseen/model/MovieEntry$$serializer;->**(**)**
+Lcom/de5des/justseen/model/WatchLog;
+HSPLcom/de5des/justseen/model/WatchLog;->**(**)**
+Lcom/de5des/justseen/model/WatchLog$$serializer;
+HSPLcom/de5des/justseen/model/WatchLog$$serializer;->**(**)**
+Lcom/de5des/justseen/model/AppConfig;
+HSPLcom/de5des/justseen/model/AppConfig;->**(**)**
+Lcom/de5des/justseen/model/AppConfig$$serializer;
+HSPLcom/de5des/justseen/model/AppConfig$$serializer;->**(**)**
+Lcom/de5des/justseen/model/ReportSummary;
+Lcom/de5des/justseen/model/PosterPick;
+Lcom/de5des/justseen/model/StatBucket;
+Lcom/de5des/justseen/model/HomeUiSlice;
+Lcom/de5des/justseen/model/ReportUiSlice;
+Lcom/de5des/justseen/model/Screen;
+Lcom/de5des/justseen/model/Screen$Home;
+Lcom/de5des/justseen/model/Screen$Detail;
+Lcom/de5des/justseen/model/Screen$Search;
+Lcom/de5des/justseen/model/Screen$Report;
+
+# Domain hot paths (sorting, search, report aggregation, poster resolution)
+Lcom/de5des/justseen/domain/LibraryLogicKt;
+HSPLcom/de5des/justseen/domain/LibraryLogicKt;->**(**)**
+Lcom/de5des/justseen/domain/TmdbLogicKt;
+HSPLcom/de5des/justseen/domain/TmdbLogicKt;->**(**)**
+Lcom/de5des/justseen/domain/ReportLogicKt;
+HSPLcom/de5des/justseen/domain/ReportLogicKt;->**(**)**
+
+# Core UI screens & components
+Lcom/de5des/justseen/ui/screens/HomeScreenKt;
+HSPLcom/de5des/justseen/ui/screens/HomeScreenKt;->**(**)**
+Lcom/de5des/justseen/ui/screens/DetailScreenKt;
+HSPLcom/de5des/justseen/ui/screens/DetailScreenKt;->**(**)**
+Lcom/de5des/justseen/ui/screens/ReportScreenKt;
+HSPLcom/de5des/justseen/ui/screens/ReportScreenKt;->**(**)**
+Lcom/de5des/justseen/ui/screens/SearchScreenKt;
+HSPLcom/de5des/justseen/ui/screens/SearchScreenKt;->**(**)**
+Lcom/de5des/justseen/ui/screens/ReportPickerScreenKt;
+HSPLcom/de5des/justseen/ui/screens/ReportPickerScreenKt;->**(**)**
+Lcom/de5des/justseen/ui/components/CommonComponentsKt;
+HSPLcom/de5des/justseen/ui/components/CommonComponentsKt;->**(**)**
+Lcom/de5des/justseen/ui/components/IconsKt;
+HSPLcom/de5des/justseen/ui/components/IconsKt;->**(**)**
+Lcom/de5des/justseen/ui/image/PosterPipelineKt;
+HSPLcom/de5des/justseen/ui/image/PosterPipelineKt;->**(**)**
+Lcom/de5des/justseen/ui/motion/JsMotion;
+HSPLcom/de5des/justseen/ui/motion/JsMotion;->**(**)**
+Lcom/de5des/justseen/ui/theme/JsColors;
+Lcom/de5des/justseen/ui/theme/JsRadii;
+Lcom/de5des/justseen/ui/theme/JsType;
+
+# Jetpack Compose runtime, layout & lazy grid scrolling hot paths
+HSPLandroidx/compose/runtime/ComposerImpl;->**(**)**
+HSPLandroidx/compose/runtime/SlotWriter;->**(**)**
+HSPLandroidx/compose/runtime/SlotReader;->**(**)**
+HSPLandroidx/compose/runtime/snapshots/SnapshotKt;->**(**)**
+HSPLandroidx/compose/ui/node/LayoutNode;->**(**)**
+HSPLandroidx/compose/ui/node/NodeCoordinator;->**(**)**
+HSPLandroidx/compose/foundation/lazy/grid/LazyGridMeasureKt;->**(**)**
+HSPLandroidx/compose/foundation/lazy/grid/LazyGridState;->**(**)**
+HSPLandroidx/compose/foundation/lazy/LazyListMeasureKt;->**(**)**
+HSPLandroidx/compose/foundation/lazy/LazyListState;->**(**)**
+
+# Coil image loader, memory/disk cache & decoding hot paths
+HSPLcoil/RealImageLoader;->**(**)**
+HSPLcoil/intercept/EngineInterceptor;->**(**)**
+HSPLcoil/decode/BitmapFactoryDecoder;->**(**)**
+HSPLcoil/memory/RealMemoryCache;->**(**)**
+HSPLcoil/compose/AsyncImagePainter;->**(**)**
+
+# kotlinx.serialization JSON decode/encode hot paths
+HSPLkotlinx/serialization/json/Json;->**(**)**
+HSPLkotlinx/serialization/json/internal/StreamingJsonDecoder;->**(**)**
+HSPLkotlinx/serialization/json/internal/StreamingJsonEncoder;->**(**)**

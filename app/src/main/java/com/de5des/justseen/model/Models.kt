@@ -1,5 +1,6 @@
 package com.de5des.justseen.model
 
+import androidx.compose.runtime.Immutable
 import kotlinx.serialization.SerialName
 import kotlinx.serialization.Serializable
 import kotlinx.serialization.json.Json
@@ -12,6 +13,7 @@ val AppJson: Json = Json {
     isLenient = true
 }
 
+@Immutable
 data class ClockDate(
     val year: Int,
     val month: Int,
@@ -25,6 +27,7 @@ data class ClockDate(
     }
 }
 
+@Immutable
 @Serializable
 data class WatchLog(
     @SerialName("id") val id: Long = 0L,
@@ -33,6 +36,7 @@ data class WatchLog(
     @SerialName("season_label") val seasonLabel: String = "",
 )
 
+@Immutable
 @Serializable
 data class MovieEntry(
     @SerialName("media_type") val mediaType: String = "movie",
@@ -60,12 +64,14 @@ data class MovieEntry(
     @SerialName("updated_at") val updatedAt: Long = 0L,
 )
 
+@Immutable
 @Serializable
 data class ReportPickEntry(
     @SerialName("period_key") val periodKey: String = "",
     @SerialName("keys") val keys: List<String> = emptyList(),
 )
 
+@Immutable
 @Serializable
 data class AppConfig(
     @SerialName("api_key") val apiKey: String = "",
@@ -80,6 +86,7 @@ data class AppConfig(
     @SerialName("ignored_update_code") val ignoredUpdateCode: Long = 0L,
 )
 
+@Immutable
 @Serializable
 data class UpdateInfo(
     @SerialName("versionCode") val versionCode: Long = 0L,
@@ -89,6 +96,7 @@ data class UpdateInfo(
     @SerialName("apkUrl") val apkUrl: String = "",
 )
 
+@Immutable
 @Serializable
 data class BackupBundle(
     @SerialName("version") val version: Int = 2,
@@ -96,6 +104,7 @@ data class BackupBundle(
     @SerialName("movies") val movies: List<MovieEntry> = emptyList(),
 )
 
+@Immutable
 @Serializable
 data class TmdbMultiItem(
     @SerialName("id") val id: Long = 0L,
@@ -113,33 +122,39 @@ data class TmdbMultiItem(
     @SerialName("vote_count") val voteCount: Long = 0L,
 )
 
+@Immutable
 @Serializable
 data class TmdbMultiResponse(
     @SerialName("results") val results: List<TmdbMultiItem> = emptyList(),
 )
 
+@Immutable
 @Serializable
 data class TmdbGenre(
     @SerialName("id") val id: Long = 0L,
     @SerialName("name") val name: String = "",
 )
 
+@Immutable
 @Serializable
 data class TmdbCrew(
     @SerialName("name") val name: String = "",
     @SerialName("job") val job: String = "",
 )
 
+@Immutable
 @Serializable
 data class TmdbCreator(
     @SerialName("name") val name: String = "",
 )
 
+@Immutable
 @Serializable
 data class TmdbCredits(
     @SerialName("crew") val crew: List<TmdbCrew> = emptyList(),
 )
 
+@Immutable
 @Serializable
 data class TmdbImageItem(
     @SerialName("file_path") val filePath: String = "",
@@ -149,11 +164,13 @@ data class TmdbImageItem(
     @SerialName("width") val width: Long = 0L,
 )
 
+@Immutable
 @Serializable
 data class TmdbImages(
     @SerialName("posters") val posters: List<TmdbImageItem> = emptyList(),
 )
 
+@Immutable
 @Serializable
 data class TmdbDetailResponse(
     @SerialName("id") val id: Long = 0L,
@@ -178,12 +195,14 @@ data class TmdbDetailResponse(
     @SerialName("images") val images: TmdbImages? = null,
 )
 
+@Immutable
 @Serializable
 data class StatBucket(
     @SerialName("label") val label: String = "",
     @SerialName("count") val count: Int = 0,
 )
 
+@Immutable
 @Serializable
 data class PosterPick(
     @SerialName("key") val key: String = "",
@@ -193,6 +212,7 @@ data class PosterPick(
     @SerialName("tmdb_rating") val tmdbRating: Double = 0.0,
 )
 
+@Immutable
 @Serializable
 data class ReportSummary(
     @SerialName("period_title") val periodTitle: String = "",
@@ -211,6 +231,7 @@ data class ReportSummary(
     @SerialName("posters") val posters: List<PosterPick> = emptyList(),
 )
 
+@Immutable
 data class DraftEntry(
     val movie: MovieEntry = MovieEntry(),
     val isRewatch: Boolean = false,
@@ -220,11 +241,65 @@ data class DraftEntry(
     val seasonLabel: String = "",
 )
 
+@Immutable
 data class MediaRef(
     val mediaType: String,
     val tmdbId: Long,
 )
 
+@Immutable
+data class HomeUiSlice(
+    val visibleMovies: List<MovieEntry> = emptyList(),
+    val genres: List<String> = emptyList(),
+    val movieCount: Int = 0,
+    val tvCount: Int = 0,
+    val totalCount: Int = 0,
+    val isFiltering: Boolean = false,
+    val ready: Boolean = false,
+)
+
+@Immutable
+data class HomeChromeState(
+    val loaded: Boolean = false,
+    val viewMode: String = "grid",
+    val filterMedia: String = "全部",
+    val filterGenre: String = "",
+    val updateHasNew: Boolean = false,
+)
+
+@Immutable
+data class NoticeUiState(
+    val message: String = "",
+    val leaving: Boolean = false,
+)
+
+@Immutable
+data class NavUiState(
+    val screen: Screen = Screen.Home,
+    val rematchActive: Boolean = false,
+    val modalOrMenuOpen: Boolean = false,
+)
+
+@Immutable
+data class ModalUiState(
+    val updateModalOpen: Boolean = false,
+    val updateInfo: UpdateInfo = UpdateInfo(),
+    val confirmDeleteOpen: Boolean = false,
+)
+
+@Immutable
+data class ReportUiSlice(
+    val scope: String = "all",
+    val activeYear: Int = 0,
+    val activeMonth: Int = 0,
+    val customPicks: List<String> = emptyList(),
+    val summary: ReportSummary = ReportSummary(),
+    val availYears: List<Int> = emptyList(),
+    val availYms: List<Int> = emptyList(),
+    val ready: Boolean = false,
+)
+
+@Immutable
 sealed interface Screen {
     data object Home : Screen
     data object Search : Screen

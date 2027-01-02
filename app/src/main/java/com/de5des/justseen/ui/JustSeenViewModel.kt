@@ -2,9 +2,11 @@ package com.de5des.justseen.ui
 
 import android.app.Application
 import android.net.Uri
+import androidx.compose.runtime.Immutable
 import androidx.lifecycle.AndroidViewModel
 import androidx.lifecycle.viewModelScope
 import com.de5des.justseen.BuildConfig
+import com.de5des.justseen.JustSeenApp
 import com.de5des.justseen.data.AppStorage
 import com.de5des.justseen.data.BackupManager
 import com.de5des.justseen.data.ReportImageExporter
@@ -14,7 +16,9 @@ import com.de5des.justseen.domain.ONE_DAY_MS
 import com.de5des.justseen.domain.ONE_HOUR_MS
 import com.de5des.justseen.domain.UPDATE_MANUAL_COOLDOWN_MS
 import com.de5des.justseen.domain.applyRematch
+import com.de5des.justseen.domain.buildLibraryKeySet
 import com.de5des.justseen.domain.buildReportRefreshQueue
+import com.de5des.justseen.domain.collectAllGenres
 import com.de5des.justseen.domain.collectReportYearMonths
 import com.de5des.justseen.domain.collectReportYears
 import com.de5des.justseen.domain.computeReportForPeriod
@@ -31,21 +35,28 @@ import com.de5des.justseen.domain.itemReleaseDate
 import com.de5des.justseen.domain.itemTitle
 import com.de5des.justseen.domain.langCode
 import com.de5des.justseen.domain.latestMonthInYear
-import com.de5des.justseen.domain.localPosterFileIfExists
 import com.de5des.justseen.domain.localSearchMovies
 import com.de5des.justseen.domain.nextDescInt
 import com.de5des.justseen.domain.pickBestPoster
 import com.de5des.justseen.domain.posterRemoteUrl
 import com.de5des.justseen.domain.prevDescInt
+import com.de5des.justseen.domain.replaceConfigReportPickKeys
 import com.de5des.justseen.domain.resolveReportPeriod
 import com.de5des.justseen.domain.setReportPicksFor
 import com.de5des.justseen.domain.splitQueryYear
+import com.de5des.justseen.domain.visibleMovies
 import com.de5des.justseen.model.AppConfig
 import com.de5des.justseen.model.AppJson
 import com.de5des.justseen.model.ClockDate
 import com.de5des.justseen.model.DraftEntry
+import com.de5des.justseen.model.HomeChromeState
+import com.de5des.justseen.model.HomeUiSlice
 import com.de5des.justseen.model.MediaRef
+import com.de5des.justseen.model.ModalUiState
 import com.de5des.justseen.model.MovieEntry
+import com.de5des.justseen.model.NavUiState
+import com.de5des.justseen.model.NoticeUiState
+import com.de5des.justseen.model.ReportUiSlice
 import com.de5des.justseen.model.Screen
 import com.de5des.justseen.model.TmdbDetailResponse
 import com.de5des.justseen.model.TmdbImages
@@ -53,6 +64,7 @@ import com.de5des.justseen.model.TmdbMultiItem
 import com.de5des.justseen.model.TmdbMultiResponse
 import com.de5des.justseen.model.UpdateInfo
 import com.de5des.justseen.model.WatchLog
+import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.async
 import kotlinx.coroutines.awaitAll
@@ -60,15 +72,23 @@ import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.MutableSharedFlow
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.SharedFlow
+import kotlinx.coroutines.flow.SharingStarted
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asSharedFlow
 import kotlinx.coroutines.flow.asStateFlow
+import kotlinx.coroutines.flow.distinctUntilChanged
+import kotlinx.coroutines.flow.flowOn
+import kotlinx.coroutines.flow.map
+import kotlinx.coroutines.flow.stateIn
 import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.sync.Semaphore
 import kotlinx.coroutines.sync.withPermit
+import kotlinx.coroutines.withContext
 import okhttp3.OkHttpClient
 import java.io.File
+import java.util.Collections
+import java.util.concurrent.ConcurrentHashMap
 import java.util.concurrent.TimeUnit
 
 enum class HapticKind { Light, Select, Medium, Success, Warning, Error }
@@ -82,6 +102,7 @@ sealed interface UiEffect {
     data object HideKeyboard : UiEffect
 }
 
+@Immutable
 data class AppUiState(
     val screen: Screen = Screen.Home,
     val loaded: Boolean = false,
@@ -147,11 +168,39 @@ data class AppUiState(
     val updateHint: String = "",
 )
 
+private data class HomeSliceInput(
+    val loaded: Boolean,
+    val movies: List<MovieEntry>,
+    val filterMedia: String,
+    val filterGenre: String,
+)
+
+private data class ReportSliceInput(
+    val movies: List<MovieEntry>,
+    val config: AppConfig,
+    val reportScope: String,
+    val reportYear: Int,
+    val reportMonth: Int,
+)
+
+private data class SearchHitsInput(
+    val movies: List<MovieEntry>,
+    val query: String,
+    val rematchActive: Boolean,
+)
+
+private data class VotePatch(
+    val voteCount: Long,
+    val voteAverage: Double,
+    val updatedAt: Long,
+)
+
 class JustSeenViewModel(application: Application) : AndroidViewModel(application) {
-    private val httpClient = OkHttpClient.Builder()
-        .connectTimeout(10, TimeUnit.SECONDS)
-        .readTimeout(15, TimeUnit.SECONDS)
-        .build()
+    private val httpClient: OkHttpClient = (application as? JustSeenApp)?.httpClient
+        ?: OkHttpClient.Builder()
+            .connectTimeout(10, TimeUnit.SECONDS)
+            .readTimeout(15, TimeUnit.SECONDS)
+            .build()
 
     private val storage = AppStorage(application.filesDir, httpClient)
     private val tmdbClient = TmdbClient(httpClient)
@@ -161,6 +210,132 @@ class JustSeenViewModel(application: Application) : AndroidViewModel(application
 
     private val _state = MutableStateFlow(AppUiState())
     val state: StateFlow<AppUiState> = _state.asStateFlow()
+
+    val homeChromeFlow: StateFlow<HomeChromeState> = _state
+        .map {
+            HomeChromeState(
+                loaded = it.loaded,
+                viewMode = it.config.viewMode,
+                filterMedia = it.filterMedia,
+                filterGenre = it.filterGenre,
+                updateHasNew = it.updateHasNew,
+            )
+        }
+        .distinctUntilChanged()
+        .stateIn(viewModelScope, SharingStarted.Eagerly, HomeChromeState())
+
+    val noticeFlow: StateFlow<NoticeUiState> = _state
+        .map { NoticeUiState(message = it.notice, leaving = it.noticeLeaving) }
+        .distinctUntilChanged()
+        .stateIn(viewModelScope, SharingStarted.Eagerly, NoticeUiState())
+
+    val navStateFlow: StateFlow<NavUiState> = _state
+        .map {
+            NavUiState(
+                screen = it.screen,
+                rematchActive = it.rematchActive,
+                modalOrMenuOpen = it.confirmDeleteTarget != null ||
+                    it.updateModalOpen ||
+                    (it.screen == Screen.Report && it.reportPeriodOpen),
+            )
+        }
+        .distinctUntilChanged()
+        .stateIn(viewModelScope, SharingStarted.Eagerly, NavUiState())
+
+    val modalStateFlow: StateFlow<ModalUiState> = _state
+        .map {
+            ModalUiState(
+                updateModalOpen = it.updateModalOpen,
+                updateInfo = it.updateInfo,
+                confirmDeleteOpen = it.confirmDeleteTarget != null,
+            )
+        }
+        .distinctUntilChanged()
+        .stateIn(viewModelScope, SharingStarted.Eagerly, ModalUiState())
+
+    val homeSliceFlow: StateFlow<HomeUiSlice> = _state
+        .map { HomeSliceInput(it.loaded, it.movies, it.filterMedia, it.filterGenre) }
+        .distinctUntilChanged { old, new ->
+            old.loaded == new.loaded &&
+                old.movies === new.movies &&
+                old.filterMedia == new.filterMedia &&
+                old.filterGenre == new.filterGenre
+        }
+        .map { input ->
+            var movieCnt = 0
+            var tvCnt = 0
+            for (m in input.movies) {
+                if (m.mediaType == "tv") tvCnt++ else movieCnt++
+            }
+            HomeUiSlice(
+                visibleMovies = visibleMovies(input.movies, input.filterMedia, input.filterGenre),
+                genres = collectAllGenres(input.movies, input.filterMedia),
+                movieCount = movieCnt,
+                tvCount = tvCnt,
+                totalCount = input.movies.size,
+                isFiltering = input.filterMedia != "全部" || input.filterGenre.isNotEmpty(),
+                ready = input.loaded,
+            )
+        }
+        .flowOn(Dispatchers.Default)
+        .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5_000L), HomeUiSlice())
+
+    val reportSliceFlow: StateFlow<ReportUiSlice> = _state
+        .map { ReportSliceInput(it.movies, it.config, it.reportScope, it.reportYear, it.reportMonth) }
+        .distinctUntilChanged { old, new ->
+            old.movies === new.movies &&
+                old.reportScope == new.reportScope &&
+                old.reportYear == new.reportYear &&
+                old.reportMonth == new.reportMonth &&
+                old.config.reportPicksMonth === new.config.reportPicksMonth &&
+                old.config.reportPicksYear === new.config.reportPicksYear &&
+                old.config.reportPicksAll === new.config.reportPicksAll &&
+                old.config.reportPicksByPeriod === new.config.reportPicksByPeriod
+        }
+        .map { input ->
+            val clk = ClockDate.today()
+            val (ry, rm) = resolveReportPeriod(input.movies, input.reportScope, input.reportYear, input.reportMonth, clk)
+            val customPicks = currentReportPicksFor(input.config, input.reportScope, ry, rm, clk)
+            val summary = computeReportForPeriod(input.movies, input.reportScope, ry, rm, clk, customPicks)
+            val availYears = collectReportYears(input.movies)
+            val availYms = if (input.reportScope == "month") collectReportYearMonths(input.movies) else emptyList()
+            ReportUiSlice(
+                scope = input.reportScope,
+                activeYear = ry,
+                activeMonth = rm,
+                customPicks = customPicks,
+                summary = summary,
+                availYears = availYears,
+                availYms = availYms,
+                ready = true,
+            )
+        }
+        .flowOn(Dispatchers.Default)
+        .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5_000L), ReportUiSlice())
+
+    val libraryKeySetFlow: StateFlow<Set<String>> = _state
+        .map { it.movies }
+        .distinctUntilChanged { old, new -> old === new }
+        .map { movies -> buildLibraryKeySet(movies) }
+        .flowOn(Dispatchers.Default)
+        .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5_000L), emptySet())
+
+    val searchLocalHitsFlow: StateFlow<List<MovieEntry>> = _state
+        .map { SearchHitsInput(it.movies, it.searchQuery, it.rematchActive) }
+        .distinctUntilChanged { old, new ->
+            old.movies === new.movies &&
+                old.query == new.query &&
+                old.rematchActive == new.rematchActive
+        }
+        .map { input ->
+            if (input.rematchActive || input.query.isBlank()) {
+                emptyList()
+            } else {
+                localSearchMovies(input.movies, input.query)
+            }
+        }
+        .flowOn(Dispatchers.Default)
+        .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5_000L), emptyList())
 
     private val _effects = MutableSharedFlow<UiEffect>(extraBufferCapacity = 32)
     val effects: SharedFlow<UiEffect> = _effects.asSharedFlow()
@@ -173,7 +348,7 @@ class JustSeenViewModel(application: Application) : AndroidViewModel(application
     private var posterCacheJob: Job? = null
     private var reportRefreshJob: Job? = null
     private var lastManualUpdateAt: Long = 0L
-    private val failedCacheKeys = HashSet<String>()
+    private val failedCacheKeys: MutableSet<String> = Collections.newSetFromMap(ConcurrentHashMap())
 
     init {
         boot()
@@ -545,10 +720,19 @@ class JustSeenViewModel(application: Application) : AndroidViewModel(application
 
     fun submitSearchKeyboard() {
         val s = _state.value
-        if (!s.rematchActive && localSearchMovies(s.movies, s.searchQuery).isNotEmpty()) {
-            emitEffect(UiEffect.HideKeyboard)
-        } else {
+        if (s.rematchActive) {
             startTmdbSearch()
+            return
+        }
+        viewModelScope.launch {
+            val hasLocalHits = withContext(Dispatchers.Default) {
+                localSearchMovies(s.movies, s.searchQuery).isNotEmpty()
+            }
+            if (hasLocalHits) {
+                emitEffect(UiEffect.HideKeyboard)
+            } else {
+                startTmdbSearch()
+            }
         }
     }
 
@@ -596,22 +780,27 @@ class JustSeenViewModel(application: Application) : AndroidViewModel(application
                     emitEffect(UiEffect.Haptic(HapticKind.Error))
                     return@launch
                 }
-                val parsed = runCatching { AppJson.decodeFromString<TmdbMultiResponse>(reply.body) }.getOrNull()
+                val parsed = withContext(Dispatchers.Default) {
+                    runCatching { AppJson.decodeFromString<TmdbMultiResponse>(reply.body) }.getOrNull()
+                }
                 if (parsed == null) {
                     _state.update { it.copy(searching = false, searchCompleted = true) }
                     showNotice("数据解析失败", true)
                     return@launch
                 }
-                var filtered = parsed.results.filter { item ->
-                    if (item.mediaType != "movie" && item.mediaType != "tv") return@filter false
-                    if (yearFilter.length == 4) {
-                        extractYear(itemReleaseDate(item)) == yearFilter
-                    } else {
-                        true
+                val filtered = withContext(Dispatchers.Default) {
+                    var list = parsed.results.filter { item ->
+                        if (item.mediaType != "movie" && item.mediaType != "tv") return@filter false
+                        if (yearFilter.length == 4) {
+                            extractYear(itemReleaseDate(item)) == yearFilter
+                        } else {
+                            true
+                        }
                     }
-                }
-                if (filtered.isEmpty() && yearFilter.length == 4) {
-                    filtered = parsed.results.filter { it.mediaType == "movie" || it.mediaType == "tv" }
+                    if (list.isEmpty() && yearFilter.length == 4) {
+                        list = parsed.results.filter { it.mediaType == "movie" || it.mediaType == "tv" }
+                    }
+                    list
                 }
                 finalLangIdx = langIdx
                 if (filtered.isNotEmpty() || langIdx == 2) {
@@ -643,34 +832,41 @@ class JustSeenViewModel(application: Application) : AndroidViewModel(application
     private fun upgradeSearchPosters(items: List<TmdbMultiItem>, apiKey: String, proxyHost: String) {
         searchArtJob?.cancel()
         val artLimit = minOf(items.size, 8)
-        searchArtJob = viewModelScope.launch {
-            (0 until artLimit).map { idx ->
-                async {
-                    val item = items[idx]
-                    val mt = if (item.mediaType == "tv") "tv" else "movie"
-                    val reply = tmdbClient.fetchImages(apiKey, proxyHost, mt, item.id)
-                    val best = if (reply.ok && reply.body.isNotEmpty()) {
-                        runCatching { AppJson.decodeFromString<TmdbImages>(reply.body) }.getOrNull()
-                            ?.let { imgs -> pickBestPoster(item.posterPath, imgs, item.originalLanguage) }
-                            .orEmpty()
-                    } else {
-                        ""
-                    }
-                    _state.update { cur ->
-                        if (idx >= cur.searchResults.size) return@update cur
-                        val nextDone = cur.searchArtDone.toMutableList()
-                        if (idx < nextDone.size) nextDone[idx] = true
-                        val nextResults = if (best.isNotEmpty()) {
-                            cur.searchResults.toMutableList().also { list ->
-                                list[idx] = list[idx].copy(posterPath = best)
-                            }
+        searchArtJob = viewModelScope.launch(Dispatchers.Default) {
+            for (chunkIndices in (0 until artLimit).chunked(4)) {
+                val updates = chunkIndices.map { idx ->
+                    async {
+                        val item = items[idx]
+                        val mt = if (item.mediaType == "tv") "tv" else "movie"
+                        val reply = tmdbClient.fetchImages(apiKey, proxyHost, mt, item.id)
+                        val best = if (reply.ok && reply.body.isNotEmpty()) {
+                            runCatching { AppJson.decodeFromString<TmdbImages>(reply.body) }.getOrNull()
+                                ?.let { imgs -> pickBestPoster(item.posterPath, imgs, item.originalLanguage) }
+                                .orEmpty()
                         } else {
-                            cur.searchResults
+                            ""
                         }
-                        cur.copy(searchResults = nextResults, searchArtDone = nextDone)
+                        idx to best
                     }
+                }.awaitAll()
+
+                _state.update { cur ->
+                    val nextDone = cur.searchArtDone.toMutableList()
+                    var nextResults: MutableList<TmdbMultiItem>? = null
+                    for ((idx, best) in updates) {
+                        if (idx >= cur.searchResults.size) continue
+                        if (idx < nextDone.size) nextDone[idx] = true
+                        if (best.isNotEmpty()) {
+                            val list = nextResults ?: cur.searchResults.toMutableList().also { nextResults = it }
+                            list[idx] = list[idx].copy(posterPath = best)
+                        }
+                    }
+                    cur.copy(
+                        searchResults = nextResults ?: cur.searchResults,
+                        searchArtDone = nextDone,
+                    )
                 }
-            }.awaitAll()
+            }
         }
     }
 
@@ -726,47 +922,51 @@ class JustSeenViewModel(application: Application) : AndroidViewModel(application
                     failedStatus = reply.status
                     break
                 }
-                val detail = runCatching { AppJson.decodeFromString<TmdbDetailResponse>(reply.body) }.getOrNull()
+                val detail = withContext(Dispatchers.Default) {
+                    runCatching { AppJson.decodeFromString<TmdbDetailResponse>(reply.body) }.getOrNull()
+                }
                 if (detail == null) {
                     parseFailed = true
                     break
                 }
-                val isTv = mt == "tv"
-                val dTitle = if (isTv) detail.name else detail.title
-                val dOrig = if (isTv) detail.originalName else detail.originalTitle
-                val dDate = if (isTv) detail.firstAirDate else detail.releaseDate
+                partial = withContext(Dispatchers.Default) {
+                    val isTv = mt == "tv"
+                    val dTitle = if (isTv) detail.name else detail.title
+                    val dOrig = if (isTv) detail.originalName else detail.originalTitle
+                    val dDate = if (isTv) detail.firstAirDate else detail.releaseDate
 
-                if (langIdx == 0) {
-                    val runtimeVal = if (isTv) {
-                        detail.episodeRunTime.firstOrNull { it > 0L } ?: partial.runtime
+                    if (langIdx == 0) {
+                        val runtimeVal = if (isTv) {
+                            detail.episodeRunTime.firstOrNull { it > 0L } ?: partial.runtime
+                        } else {
+                            detail.runtime?.takeIf { it > 0L } ?: partial.runtime
+                        }
+                        val dir = extractDirector(detail.credits, detail.createdBy)
+                        val genres = detail.genres.mapNotNull { g -> g.name.takeIf { it.isNotEmpty() } }
+                        val bestPoster = pickBestPoster(detail.posterPath, detail.images, detail.originalLanguage)
+                        partial.copy(
+                            title = dTitle.ifEmpty { partial.title },
+                            originalTitle = dOrig.ifEmpty { partial.originalTitle },
+                            releaseDate = dDate.ifEmpty { partial.releaseDate },
+                            year = if (dDate.isNotEmpty()) extractYear(dDate) else partial.year,
+                            seasons = if (isTv) (detail.numberOfSeasons ?: 0L) else partial.seasons,
+                            episodes = if (isTv) (detail.numberOfEpisodes ?: 0L) else partial.episodes,
+                            runtime = runtimeVal,
+                            overview = detail.overview.ifEmpty { partial.overview },
+                            tmdbRating = if (detail.voteAverage > 0.0) detail.voteAverage else partial.tmdbRating,
+                            tmdbVoteCount = if (detail.voteCount > 0L) detail.voteCount else partial.tmdbVoteCount,
+                            director = dir.ifEmpty { partial.director },
+                            genres = genres.ifEmpty { partial.genres },
+                            posterPath = bestPoster.ifEmpty { partial.posterPath },
+                        )
                     } else {
-                        detail.runtime?.takeIf { it > 0L } ?: partial.runtime
+                        val genres = detail.genres.mapNotNull { g -> g.name.takeIf { it.isNotEmpty() } }
+                        partial.copy(
+                            title = partial.title.ifEmpty { dTitle },
+                            overview = partial.overview.ifEmpty { detail.overview },
+                            genres = partial.genres.ifEmpty { genres },
+                        )
                     }
-                    val dir = extractDirector(detail.credits, detail.createdBy)
-                    val genres = detail.genres.mapNotNull { g -> g.name.takeIf { it.isNotEmpty() } }
-                    val bestPoster = pickBestPoster(detail.posterPath, detail.images, detail.originalLanguage)
-                    partial = partial.copy(
-                        title = dTitle.ifEmpty { partial.title },
-                        originalTitle = dOrig.ifEmpty { partial.originalTitle },
-                        releaseDate = dDate.ifEmpty { partial.releaseDate },
-                        year = if (dDate.isNotEmpty()) extractYear(dDate) else partial.year,
-                        seasons = if (isTv) (detail.numberOfSeasons ?: 0L) else partial.seasons,
-                        episodes = if (isTv) (detail.numberOfEpisodes ?: 0L) else partial.episodes,
-                        runtime = runtimeVal,
-                        overview = detail.overview.ifEmpty { partial.overview },
-                        tmdbRating = if (detail.voteAverage > 0.0) detail.voteAverage else partial.tmdbRating,
-                        tmdbVoteCount = if (detail.voteCount > 0L) detail.voteCount else partial.tmdbVoteCount,
-                        director = dir.ifEmpty { partial.director },
-                        genres = genres.ifEmpty { partial.genres },
-                        posterPath = bestPoster.ifEmpty { partial.posterPath },
-                    )
-                } else {
-                    val genres = detail.genres.mapNotNull { g -> g.name.takeIf { it.isNotEmpty() } }
-                    partial = partial.copy(
-                        title = partial.title.ifEmpty { dTitle },
-                        overview = partial.overview.ifEmpty { detail.overview },
-                        genres = partial.genres.ifEmpty { genres },
-                    )
                 }
 
                 val needsFallback = (partial.overview.isEmpty() || partial.title.isEmpty()) && langIdx < 2
@@ -1243,15 +1443,17 @@ class JustSeenViewModel(application: Application) : AndroidViewModel(application
     fun exportReportImage() {
         val s = _state.value
         if (s.exportingReport) return
-        val clk = ClockDate.today()
-        val (ry, rm) = activeReportYm(s, clk)
-        val picks = currentReportPicksFor(s.config, s.reportScope, ry, rm, clk)
-        val summary = computeReportForPeriod(s.movies, s.reportScope, ry, rm, clk, picks)
 
         _state.update { it.copy(exportingReport = true) }
         showNotice("生成长图中...", false)
 
         viewModelScope.launch {
+            val summary = withContext(Dispatchers.Default) {
+                val clk = ClockDate.today()
+                val (ry, rm) = activeReportYm(s, clk)
+                val picks = currentReportPicksFor(s.config, s.reportScope, ry, rm, clk)
+                computeReportForPeriod(s.movies, s.reportScope, ry, rm, clk, picks)
+            }
             val res = runCatching { reportExporter.exportToGallery(summary) }
             _state.update { it.copy(exportingReport = false) }
             if (res.isSuccess) {
@@ -1264,48 +1466,62 @@ class JustSeenViewModel(application: Application) : AndroidViewModel(application
         }
     }
 
-    // --- Silent Background Poster Caching (4 concurrent, batched writes) ---
+    // --- Silent Background Poster Caching (4 concurrent on IO, batched state updates) ---
 
     private fun startPosterCacheWorker() {
         posterCacheJob?.cancel()
-        posterCacheJob = viewModelScope.launch {
+        posterCacheJob = viewModelScope.launch(Dispatchers.IO) {
             val sem = Semaphore(4)
             var unsaved = 0
 
             while (true) {
-                val pending = _state.value.movies.filter { m ->
-                    if (m.posterPath.isEmpty()) return@filter false
-                    val k = entryKey(m.mediaType, m.tmdbId)
-                    if (k in failedCacheKeys) return@filter false
-                    val existingFile = localPosterFileIfExists(m.localPosterUri)
-                    existingFile == null
-                }.take(16)
+                val failedSnapshot = HashSet(failedCacheKeys)
+                val pending = storage.filterMissingPosters(
+                    movies = _state.value.movies,
+                    failedKeys = failedSnapshot,
+                    limit = 8,
+                )
 
                 if (pending.isEmpty()) break
 
-                pending.map { m ->
+                val results = pending.map { m ->
                     async {
                         sem.withPermit {
                             val key = entryKey(m.mediaType, m.tmdbId)
                             val url = posterRemoteUrl(m.posterPath)
                             val localUri = runCatching { storage.cachePoster(url, key) }.getOrDefault("")
-                            if (localUri.isNotEmpty()) {
-                                _state.update { cur ->
-                                    val idx = findMovieIdx(cur.movies, m.mediaType, m.tmdbId)
-                                    if (idx < 0) return@update cur
-                                    val copy = cur.movies.toMutableList()
-                                    copy[idx] = copy[idx].copy(localPosterUri = localUri)
-                                    cur.copy(movies = copy)
-                                }
-                                unsaved++
-                            } else {
-                                failedCacheKeys.add(key)
-                            }
+                            key to localUri
                         }
                     }
                 }.awaitAll()
 
-                if (unsaved >= 40) {
+                val cachedByKey = HashMap<String, String>(results.size)
+                for ((key, localUri) in results) {
+                    if (localUri.isNotEmpty()) {
+                        cachedByKey[key] = localUri
+                    } else {
+                        failedCacheKeys.add(key)
+                    }
+                }
+
+                if (cachedByKey.isNotEmpty()) {
+                    _state.update { cur ->
+                        var changed = false
+                        val nextMovies = cur.movies.map { movie ->
+                            val uri = cachedByKey[entryKey(movie.mediaType, movie.tmdbId)]
+                            if (uri != null && movie.localPosterUri != uri) {
+                                changed = true
+                                movie.copy(localPosterUri = uri)
+                            } else {
+                                movie
+                            }
+                        }
+                        if (changed) cur.copy(movies = nextMovies) else cur
+                    }
+                    unsaved += cachedByKey.size
+                }
+
+                if (unsaved >= 32) {
                     unsaved = 0
                     storage.saveMovies(_state.value.movies)
                 }
@@ -1317,7 +1533,7 @@ class JustSeenViewModel(application: Application) : AndroidViewModel(application
         }
     }
 
-    // --- Silent Report Ratings Refresh & 404 Auto-Heal ---
+    // --- Silent Report Ratings Refresh & 404 Auto-Heal (off main thread, batched state updates) ---
 
     private fun triggerSilentReportRefresh() {
         reportRefreshJob?.cancel()
@@ -1325,12 +1541,13 @@ class JustSeenViewModel(application: Application) : AndroidViewModel(application
         val apiKey = s.config.apiKey.trim()
         if (apiKey.isEmpty()) return
         val proxyHost = s.config.proxyHost
-        val clk = ClockDate.today()
-        val (ry, rm) = activeReportYm(s, clk)
-        val queue = buildReportRefreshQueue(s.movies, s.reportScope, ry, rm, clk, System.currentTimeMillis())
-        if (queue.isEmpty()) return
 
-        reportRefreshJob = viewModelScope.launch {
+        reportRefreshJob = viewModelScope.launch(Dispatchers.Default) {
+            val clk = ClockDate.today()
+            val (ry, rm) = activeReportYm(s, clk)
+            val queue = buildReportRefreshQueue(s.movies, s.reportScope, ry, rm, clk, System.currentTimeMillis())
+            if (queue.isEmpty()) return@launch
+
             val sem = Semaphore(4)
             val healQueue = mutableListOf<MediaRef>()
             var failStreak = 0
@@ -1348,6 +1565,7 @@ class JustSeenViewModel(application: Application) : AndroidViewModel(application
                 }.awaitAll()
 
                 val now = System.currentTimeMillis()
+                val batchPatches = HashMap<String, VotePatch>(results.size)
                 for ((ref, reply) in results) {
                     if (reply.status == 404) {
                         failStreak = 0
@@ -1362,38 +1580,52 @@ class JustSeenViewModel(application: Application) : AndroidViewModel(application
                         failStreak = 0
                         val d = runCatching { AppJson.decodeFromString<TmdbDetailResponse>(reply.body) }.getOrNull()
                         if (d != null && d.id > 0L) {
-                            _state.update { cur ->
-                                val idx = findMovieIdx(cur.movies, ref.mediaType, ref.tmdbId)
-                                if (idx < 0) return@update cur
-                                val copy = cur.movies.toMutableList()
-                                copy[idx] = copy[idx].copy(
-                                    tmdbVoteCount = if (d.voteCount > 0L) d.voteCount else 1L,
-                                    tmdbRating = if (d.voteAverage > 0.0) d.voteAverage else copy[idx].tmdbRating,
-                                    ratingsUpdatedAt = now,
-                                    tmdbMissing = false,
-                                )
-                                cur.copy(movies = copy)
-                            }
-                            unsaved++
+                            batchPatches[entryKey(ref.mediaType, ref.tmdbId)] = VotePatch(
+                                voteCount = if (d.voteCount > 0L) d.voteCount else 1L,
+                                voteAverage = d.voteAverage,
+                                updatedAt = now,
+                            )
                         }
                     }
                 }
 
-                if (unsaved >= 15) {
+                if (batchPatches.isNotEmpty()) {
+                    _state.update { cur ->
+                        var changed = false
+                        val nextMovies = cur.movies.map { movie ->
+                            val patch = batchPatches[entryKey(movie.mediaType, movie.tmdbId)]
+                            if (patch != null) {
+                                changed = true
+                                movie.copy(
+                                    tmdbVoteCount = patch.voteCount,
+                                    tmdbRating = if (patch.voteAverage > 0.0) patch.voteAverage else movie.tmdbRating,
+                                    ratingsUpdatedAt = patch.updatedAt,
+                                    tmdbMissing = false,
+                                )
+                            } else {
+                                movie
+                            }
+                        }
+                        if (changed) cur.copy(movies = nextMovies) else cur
+                    }
+                    unsaved += batchPatches.size
+                }
+
+                if (unsaved >= 16) {
                     unsaved = 0
                     storage.saveMovies(_state.value.movies)
                 }
             }
 
-            // Silent 404 exact auto-heal (2 concurrent)
+            // Silent 404 exact auto-heal (2 concurrent, batched state update per chunk)
             val healSem = Semaphore(2)
             for (batch in healQueue.chunked(2)) {
-                batch.map { ref ->
+                val healResults = batch.map { ref ->
                     async {
                         healSem.withPermit {
                             val curMovies = _state.value.movies
                             val idx = findMovieIdx(curMovies, ref.mediaType, ref.tmdbId)
-                            if (idx < 0) return@withPermit
+                            if (idx < 0) return@withPermit null
                             val target = curMovies[idx]
                             val reply = tmdbClient.searchHeal(apiKey, proxyHost, ref.mediaType, target.title)
                             val now = System.currentTimeMillis()
@@ -1403,38 +1635,48 @@ class JustSeenViewModel(application: Application) : AndroidViewModel(application
                             } else {
                                 null
                             }
-
-                            var cfgChanged = false
-                            _state.update { cur ->
-                                val curIdx = findMovieIdx(cur.movies, ref.mediaType, ref.tmdbId)
-                                if (curIdx < 0) return@update cur
-                                val copy = cur.movies.toMutableList()
-                                if (match != null) {
-                                    val oldKey = entryKey(ref.mediaType, ref.tmdbId)
-                                    val newKey = entryKey(ref.mediaType, match.tmdbId)
-                                    copy[curIdx] = copy[curIdx].copy(
-                                        tmdbId = match.tmdbId,
-                                        tmdbVoteCount = match.voteCount,
-                                        tmdbRating = if (match.voteAverage > 0.0) match.voteAverage else copy[curIdx].tmdbRating,
-                                        tmdbMissing = false,
-                                        ratingsUpdatedAt = now,
-                                    )
-                                    val (nextCfg, ch) = com.de5des.justseen.domain.replaceConfigReportPickKeys(cur.config, oldKey, newKey)
-                                    cfgChanged = ch
-                                    cur.copy(movies = copy, config = nextCfg)
-                                } else {
-                                    copy[curIdx] = copy[curIdx].copy(
-                                        tmdbMissing = true,
-                                        ratingsUpdatedAt = now,
-                                    )
-                                    cur.copy(movies = copy)
-                                }
-                            }
-                            unsaved++
-                            if (cfgChanged) storage.saveConfig(_state.value.config)
+                            Triple(ref, match, now)
                         }
                     }
-                }.awaitAll()
+                }.awaitAll().filterNotNull()
+
+                if (healResults.isNotEmpty()) {
+                    var cfgChanged = false
+                    _state.update { cur ->
+                        val copy = cur.movies.toMutableList()
+                        var nextCfg = cur.config
+                        var anyChanged = false
+                        for ((ref, match, now) in healResults) {
+                            val curIdx = findMovieIdx(copy, ref.mediaType, ref.tmdbId)
+                            if (curIdx < 0) continue
+                            anyChanged = true
+                            if (match != null) {
+                                val oldKey = entryKey(ref.mediaType, ref.tmdbId)
+                                val newKey = entryKey(ref.mediaType, match.tmdbId)
+                                copy[curIdx] = copy[curIdx].copy(
+                                    tmdbId = match.tmdbId,
+                                    tmdbVoteCount = match.voteCount,
+                                    tmdbRating = if (match.voteAverage > 0.0) match.voteAverage else copy[curIdx].tmdbRating,
+                                    tmdbMissing = false,
+                                    ratingsUpdatedAt = now,
+                                )
+                                val (updatedCfg, ch) = replaceConfigReportPickKeys(nextCfg, oldKey, newKey)
+                                if (ch) {
+                                    cfgChanged = true
+                                    nextCfg = updatedCfg
+                                }
+                            } else {
+                                copy[curIdx] = copy[curIdx].copy(
+                                    tmdbMissing = true,
+                                    ratingsUpdatedAt = now,
+                                )
+                            }
+                        }
+                        if (anyChanged) cur.copy(movies = copy, config = nextCfg) else cur
+                    }
+                    unsaved += healResults.size
+                    if (cfgChanged) storage.saveConfig(_state.value.config)
+                }
             }
 
             if (unsaved > 0) {
@@ -1537,7 +1779,9 @@ class JustSeenViewModel(application: Application) : AndroidViewModel(application
                 showNotice("已取消导入", true)
                 return@launch
             }
-            val merged = decodeAndMergeBackup(_state.value.movies, body)
+            val merged = withContext(Dispatchers.Default) {
+                decodeAndMergeBackup(_state.value.movies, body)
+            }
             if (merged == null) {
                 emitEffect(UiEffect.Haptic(HapticKind.Error))
                 showNotice("JSON 格式不匹配，导入未执行", true)

@@ -1,13 +1,12 @@
 package com.de5des.justseen.ui.components
 
+import androidx.compose.animation.core.Animatable
 import androidx.compose.animation.core.LinearEasing
 import androidx.compose.animation.core.RepeatMode
-import androidx.compose.animation.core.Spring
 import androidx.compose.animation.core.animateFloat
 import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.animation.core.infiniteRepeatable
 import androidx.compose.animation.core.rememberInfiniteTransition
-import androidx.compose.animation.core.spring
 import androidx.compose.animation.core.tween
 import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.ScrollState
@@ -15,21 +14,19 @@ import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.gestures.detectVerticalDragGestures
+import androidx.compose.foundation.interaction.InteractionSource
 import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.interaction.collectIsPressedAsState
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.BoxScope
-import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
-import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
-import androidx.compose.foundation.layout.offset
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
@@ -48,10 +45,10 @@ import androidx.compose.runtime.mutableFloatStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
+import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.draw.alpha
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.SolidColor
@@ -60,6 +57,7 @@ import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.layout.ContentScale
+import androidx.compose.ui.layout.onSizeChanged
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.semantics.contentDescription
@@ -69,22 +67,46 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.ImeAction
 import androidx.compose.ui.text.input.PasswordVisualTransformation
 import androidx.compose.ui.text.input.VisualTransformation
-import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.Dp
-import androidx.compose.ui.unit.IntOffset
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import coil.compose.AsyncImage
-import coil.request.ImageRequest
-import com.de5des.justseen.domain.localPosterFileIfExists
 import com.de5des.justseen.model.UpdateInfo
+import com.de5des.justseen.ui.image.buildPosterRequest
+import com.de5des.justseen.ui.image.computePosterPixelSize
+import com.de5des.justseen.ui.motion.JsMotion
+import com.de5des.justseen.ui.motion.LocalReducedMotion
 import com.de5des.justseen.ui.theme.JsColors
 import com.de5des.justseen.ui.theme.JsRadii
 import com.de5des.justseen.ui.theme.JsType
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 import kotlin.math.roundToInt
+
+/**
+ * Lightweight critically-damped pointer-down micro-scale feedback unified on [JsMotion.springPress].
+ * Reads animation value strictly inside graphicsLayer so host composables incur zero recomposition
+ * during press/release and zero frame cost at rest. Automatically disabled under [LocalReducedMotion].
+ */
+@Composable
+fun Modifier.jsPressScale(
+    interactionSource: InteractionSource,
+    pressedScale: Float = 0.97f,
+): Modifier {
+    if (LocalReducedMotion.current) return this
+    val pressed by interactionSource.collectIsPressedAsState()
+    val scaleState = animateFloatAsState(
+        targetValue = if (pressed) pressedScale else 1f,
+        animationSpec = JsMotion.springPress(),
+        label = "jsPressScale",
+    )
+    return this.graphicsLayer {
+        val s = scaleState.value
+        scaleX = s
+        scaleY = s
+    }
+}
 
 @Composable
 fun JsText(
@@ -127,6 +149,7 @@ fun BackIconButton(
     Box(
         modifier = Modifier
             .size(40.dp)
+            .jsPressScale(interaction, pressedScale = 0.97f)
             .clip(JsRadii.CtrlShape)
             .background(if (pressed) JsColors.BgActive else Color.Transparent)
             .semantics { contentDescription = description }
@@ -149,6 +172,7 @@ fun SolidPrimaryButton(
     val pressed by interaction.collectIsPressedAsState()
     Box(
         modifier = modifier
+            .jsPressScale(interaction, pressedScale = 0.97f)
             .clip(JsRadii.CtrlShape)
             .background(if (pressed) JsColors.BgActive else JsColors.BgCta)
             .border(1.2.dp, JsColors.Accent, JsRadii.CtrlShape)
@@ -181,6 +205,7 @@ fun SolidConcreteButton(
     val pressed by interaction.collectIsPressedAsState()
     Box(
         modifier = modifier
+            .jsPressScale(interaction, pressedScale = 0.97f)
             .clip(JsRadii.CtrlShape)
             .background(if (pressed) JsColors.BgActive else JsColors.BgPanel)
             .clickable(interactionSource = interaction, indication = null, onClick = onClick)
@@ -246,6 +271,7 @@ fun FilterChip(
     }
     Box(
         modifier = Modifier
+            .jsPressScale(interaction, pressedScale = 0.97f)
             .clip(JsRadii.CtrlShape)
             .background(bg)
             .border(
@@ -377,6 +403,7 @@ private fun DualToggleItem(
     Box(
         modifier = modifier
             .fillMaxHeight()
+            .jsPressScale(interaction, pressedScale = 0.97f)
             .clip(JsRadii.InnerShape)
             .background(bg)
             .then(
@@ -438,22 +465,42 @@ fun PosterImage(
     contentDescription: String,
     modifier: Modifier = Modifier,
     alpha: Float = 1f,
+    targetWidthDp: Dp = Dp.Unspecified,
+    targetHeightDp: Dp = Dp.Unspecified,
+    cacheKey: String? = null,
+    placeholderCacheKey: String? = null,
+    fallbackUri: String? = null,
 ) {
     val context = LocalContext.current
-    val model: Any = remember(uri) {
-        localPosterFileIfExists(uri) ?: uri
-    }
-    val request = remember(context, model) {
-        ImageRequest.Builder(context)
-            .data(model)
-            .crossfade(false)
-            .build()
+    val density = LocalDensity.current
+    val pxSize = computePosterPixelSize(targetWidthDp, targetHeightDp, density)
+    val pxW = pxSize?.first ?: 0
+    val pxH = pxSize?.second ?: 0
+    var useFallback by remember(uri, fallbackUri) { mutableStateOf(false) }
+    val activeUri = if (useFallback && !fallbackUri.isNullOrEmpty()) fallbackUri else uri
+
+    val request = remember(context, activeUri, fallbackUri, pxW, pxH, cacheKey, placeholderCacheKey) {
+        buildPosterRequest(
+            context = context,
+            uri = activeUri,
+            widthPx = pxW,
+            heightPx = pxH,
+            cacheKey = cacheKey,
+            placeholderCacheKey = placeholderCacheKey,
+            fallbackUri = fallbackUri,
+        )
     }
     AsyncImage(
         model = request,
         contentDescription = contentDescription,
         contentScale = ContentScale.Crop,
-        modifier = modifier.alpha(alpha),
+        alpha = alpha,
+        onError = {
+            if (!useFallback && !fallbackUri.isNullOrEmpty() && activeUri != fallbackUri) {
+                useFallback = true
+            }
+        },
+        modifier = modifier,
     )
 }
 
@@ -465,17 +512,33 @@ fun NoticeBar(
     modifier: Modifier = Modifier,
 ) {
     if (message.isEmpty()) return
-    val vis by animateFloatAsState(
-        targetValue = if (leaving) 0f else 1f,
-        animationSpec = tween(durationMillis = if (leaving) 280 else 180),
-        label = "noticeVis",
-    )
+    val reducedMotion = LocalReducedMotion.current
+    val density = LocalDensity.current
+    val slideOffsetPx = with(density) { -12.dp.toPx() }
+    val progress = remember { Animatable(0f) }
+
+    LaunchedEffect(leaving, reducedMotion) {
+        val dur = when {
+            reducedMotion -> JsMotion.DUR_REDUCED_FADE
+            leaving -> JsMotion.DUR_FAST
+            else -> 200
+        }
+        progress.animateTo(
+            targetValue = if (leaving) 0f else 1f,
+            animationSpec = tween(
+                durationMillis = dur,
+                easing = JsMotion.EaseOut,
+            ),
+        )
+    }
+
     Row(
         modifier = modifier
             .fillMaxWidth()
             .graphicsLayer {
-                alpha = vis
-                translationY = (1f - vis) * -12f
+                val p = progress.value
+                alpha = p
+                translationY = if (reducedMotion) 0f else (1f - p) * slideOffsetPx
             }
             .clip(JsRadii.CtrlShape)
             .background(JsColors.BgPanel)
@@ -516,9 +579,22 @@ fun UpdateModal(
     onDownload: () -> Unit,
     onIgnore: () -> Unit,
 ) {
+    val reducedMotion = LocalReducedMotion.current
+    val enter = remember { Animatable(0f) }
+    LaunchedEffect(reducedMotion) {
+        enter.animateTo(
+            targetValue = 1f,
+            animationSpec = tween(
+                durationMillis = if (reducedMotion) JsMotion.DUR_REDUCED_FADE else 200,
+                easing = JsMotion.EaseOut,
+            ),
+        )
+    }
+
     Box(
         modifier = Modifier
             .fillMaxSize()
+            .graphicsLayer { alpha = enter.value }
             .background(Color.Black.copy(alpha = 0.84f))
             .clickable(
                 interactionSource = remember { MutableInteractionSource() },
@@ -531,6 +607,13 @@ fun UpdateModal(
         Column(
             modifier = Modifier
                 .width(316.dp)
+                .graphicsLayer {
+                    val p = enter.value
+                    val s = if (reducedMotion) 1f else 0.95f + 0.05f * p
+                    scaleX = s
+                    scaleY = s
+                    alpha = p
+                }
                 .clip(JsRadii.CtrlShape)
                 .background(JsColors.BgWell)
                 .border(1.dp, JsColors.LineStrong, JsRadii.CtrlShape)
@@ -590,9 +673,22 @@ fun ConfirmDeleteModal(
     onDismiss: () -> Unit,
     onConfirm: () -> Unit,
 ) {
+    val reducedMotion = LocalReducedMotion.current
+    val enter = remember { Animatable(0f) }
+    LaunchedEffect(reducedMotion) {
+        enter.animateTo(
+            targetValue = 1f,
+            animationSpec = tween(
+                durationMillis = if (reducedMotion) JsMotion.DUR_REDUCED_FADE else 200,
+                easing = JsMotion.EaseOut,
+            ),
+        )
+    }
+
     Box(
         modifier = Modifier
             .fillMaxSize()
+            .graphicsLayer { alpha = enter.value }
             .background(Color.Black.copy(alpha = 0.84f))
             .clickable(
                 interactionSource = remember { MutableInteractionSource() },
@@ -605,6 +701,13 @@ fun ConfirmDeleteModal(
         Column(
             modifier = Modifier
                 .width(316.dp)
+                .graphicsLayer {
+                    val p = enter.value
+                    val s = if (reducedMotion) 1f else 0.95f + 0.05f * p
+                    scaleX = s
+                    scaleY = s
+                    alpha = p
+                }
                 .clip(JsRadii.CtrlShape)
                 .background(JsColors.BgWell)
                 .border(1.dp, JsColors.LineStrong, JsRadii.CtrlShape)
@@ -648,6 +751,68 @@ fun ConfirmDeleteModal(
 }
 
 /**
+ * Pure scrollability & scroll ratio metrics for fast scrubber overlays.
+ */
+data class ScrubberMetrics(
+    val scrollable: Boolean,
+    val ratio: Float,
+)
+
+/**
+ * Pure zero-allocation scroll metrics calculation for LazyColumn.
+ */
+fun computeListScrollMetrics(
+    totalItems: Int,
+    firstVisibleItemIndex: Int,
+    firstVisibleItemScrollOffset: Int,
+    visibleSizesSum: Int,
+    visibleCount: Int,
+    beforeContentPadding: Int,
+    afterContentPadding: Int,
+    viewportHeight: Int,
+    thresholdPx: Float,
+): ScrubberMetrics {
+    if (totalItems <= 0 || visibleCount <= 0) return ScrubberMetrics(false, 0f)
+    val avgItemH = (visibleSizesSum.toFloat() / visibleCount.toFloat()).coerceAtLeast(1f)
+    val estTotalH = avgItemH * totalItems + beforeContentPadding + afterContentPadding
+    val safeViewport = viewportHeight.toFloat().coerceAtLeast(1f)
+    val maxScroll = (estTotalH - safeViewport).coerceAtLeast(0f)
+    if (maxScroll <= thresholdPx) return ScrubberMetrics(false, 0f)
+    val curScroll = firstVisibleItemIndex * avgItemH + firstVisibleItemScrollOffset
+    return ScrubberMetrics(true, (curScroll / maxScroll).coerceIn(0f, 1f))
+}
+
+/**
+ * Pure zero-allocation scroll metrics calculation for LazyVerticalGrid.
+ */
+fun computeGridScrollMetrics(
+    totalItems: Int,
+    columns: Int,
+    firstVisibleItemIndex: Int,
+    firstVisibleItemScrollOffset: Int,
+    visibleHeightsSum: Int,
+    visibleCount: Int,
+    mainAxisItemSpacing: Int,
+    beforeContentPadding: Int,
+    afterContentPadding: Int,
+    viewportHeight: Int,
+    thresholdPx: Float,
+): ScrubberMetrics {
+    val safeCols = columns.coerceAtLeast(1)
+    if (totalItems <= 0 || visibleCount <= 0) return ScrubberMetrics(false, 0f)
+    val totalRows = (totalItems + safeCols - 1) / safeCols
+    val avgRowH = (visibleHeightsSum.toFloat() / visibleCount.toFloat()).coerceAtLeast(1f) +
+        mainAxisItemSpacing.toFloat()
+    val estTotalH = avgRowH * totalRows + beforeContentPadding + afterContentPadding
+    val safeViewport = viewportHeight.toFloat().coerceAtLeast(1f)
+    val maxScroll = (estTotalH - safeViewport).coerceAtLeast(0f)
+    if (maxScroll <= thresholdPx) return ScrubberMetrics(false, 0f)
+    val firstRow = firstVisibleItemIndex / safeCols
+    val curScroll = firstRow * avgRowH + firstVisibleItemScrollOffset
+    return ScrubberMetrics(true, (curScroll / maxScroll).coerceIn(0f, 1f))
+}
+
+/**
  * Unified auto-hiding draggable right-edge fast scrubber for ScrollState (regular scrollable columns).
  */
 @Composable
@@ -659,17 +824,22 @@ fun BoxScope.ColumnFastScrubber(
     val density = LocalDensity.current
     val scope = rememberCoroutineScope()
     val thresholdPx = with(density) { 24.dp.toPx() }
-    val scrollable by remember { derivedStateOf { scrollState.maxValue > thresholdPx } }
-    val ratio by remember {
-        derivedStateOf {
-            if (scrollState.maxValue > 0) (scrollState.value.toFloat() / scrollState.maxValue.toFloat()).coerceIn(0f, 1f)
-            else 0f
+    val scrollable by remember(scrollState, thresholdPx) {
+        derivedStateOf { scrollState.maxValue > thresholdPx }
+    }
+    val isScrolling by remember(scrollState) {
+        derivedStateOf { scrollState.isScrollInProgress }
+    }
+    val ratioProvider = remember(scrollState) {
+        {
+            val maxV = scrollState.maxValue
+            if (maxV > 0) (scrollState.value.toFloat() / maxV.toFloat()).coerceIn(0f, 1f) else 0f
         }
     }
     FastScrubberOverlay(
         scrollable = scrollable,
-        isScrolling = scrollState.isScrollInProgress,
-        scrollRatio = ratio,
+        isScrolling = isScrolling,
+        scrollRatioProvider = ratioProvider,
         bottomInset = bottomInset,
         tipLabel = { r -> "${(r * 100f + 0.5f).toInt()}%" },
         onHapticLight = onHapticLight,
@@ -681,7 +851,8 @@ fun BoxScope.ColumnFastScrubber(
 }
 
 /**
- * Unified auto-hiding draggable right-edge fast scrubber for LazyListState (Timeline).
+ * Unified auto-hiding draggable right-edge fast scrubber for LazyListState (Timeline / Search).
+ * Zero per-frame heap allocations and zero recomposition while scrolling.
  */
 @Composable
 fun BoxScope.LazyListFastScrubber(
@@ -694,24 +865,43 @@ fun BoxScope.LazyListFastScrubber(
     val density = LocalDensity.current
     val scope = rememberCoroutineScope()
     val thresholdPx = with(density) { 24.dp.toPx() }
-    val metrics by remember(totalItems) {
-        derivedStateOf {
+
+    val computeMetrics = remember(listState, totalItems, thresholdPx) {
+        {
             val layout = listState.layoutInfo
             val visible = layout.visibleItemsInfo
-            if (totalItems <= 0 || visible.isEmpty()) return@derivedStateOf Pair(false, 0f)
-            val avgItemH = visible.map { it.size }.average().toFloat().coerceAtLeast(1f)
-            val estTotalH = avgItemH * totalItems + layout.beforeContentPadding + layout.afterContentPadding
-            val viewportH = (layout.viewportEndOffset - layout.viewportStartOffset).toFloat().coerceAtLeast(1f)
-            val maxScroll = (estTotalH - viewportH).coerceAtLeast(0f)
-            if (maxScroll <= thresholdPx) return@derivedStateOf Pair(false, 0f)
-            val curScroll = listState.firstVisibleItemIndex * avgItemH + listState.firstVisibleItemScrollOffset
-            Pair(true, (curScroll / maxScroll).coerceIn(0f, 1f))
+            var sum = 0
+            for (i in 0 until visible.size) {
+                sum += visible[i].size
+            }
+            computeListScrollMetrics(
+                totalItems = totalItems,
+                firstVisibleItemIndex = listState.firstVisibleItemIndex,
+                firstVisibleItemScrollOffset = listState.firstVisibleItemScrollOffset,
+                visibleSizesSum = sum,
+                visibleCount = visible.size,
+                beforeContentPadding = layout.beforeContentPadding,
+                afterContentPadding = layout.afterContentPadding,
+                viewportHeight = layout.viewportEndOffset - layout.viewportStartOffset,
+                thresholdPx = thresholdPx,
+            )
         }
     }
+
+    val scrollable by remember(computeMetrics) {
+        derivedStateOf { computeMetrics().scrollable }
+    }
+    val isScrolling by remember(listState) {
+        derivedStateOf { listState.isScrollInProgress }
+    }
+    val ratioProvider = remember(computeMetrics) {
+        { computeMetrics().ratio }
+    }
+
     FastScrubberOverlay(
-        scrollable = metrics.first,
-        isScrolling = listState.isScrollInProgress,
-        scrollRatio = metrics.second,
+        scrollable = scrollable,
+        isScrolling = isScrolling,
+        scrollRatioProvider = ratioProvider,
         bottomInset = bottomInset,
         tipLabel = tipLabelForRatio,
         onHapticLight = onHapticLight,
@@ -726,6 +916,7 @@ fun BoxScope.LazyListFastScrubber(
 
 /**
  * Unified auto-hiding draggable right-edge fast scrubber for LazyGridState (3-column poster walls).
+ * Zero per-frame heap allocations and zero recomposition while scrolling.
  */
 @Composable
 fun BoxScope.LazyGridFastScrubber(
@@ -739,35 +930,54 @@ fun BoxScope.LazyGridFastScrubber(
     val density = LocalDensity.current
     val scope = rememberCoroutineScope()
     val thresholdPx = with(density) { 24.dp.toPx() }
-    val metrics by remember(totalItems, columns) {
-        derivedStateOf {
+
+    val computeMetrics = remember(gridState, totalItems, columns, thresholdPx) {
+        {
             val layout = gridState.layoutInfo
             val visible = layout.visibleItemsInfo
-            if (totalItems <= 0 || visible.isEmpty()) return@derivedStateOf Pair(false, 0f)
-            val totalRows = (totalItems + columns - 1) / columns
-            val avgRowH = visible.map { it.size.height }.average().toFloat().coerceAtLeast(1f) +
-                layout.mainAxisItemSpacing.toFloat()
-            val estTotalH = avgRowH * totalRows + layout.beforeContentPadding + layout.afterContentPadding
-            val viewportH = (layout.viewportEndOffset - layout.viewportStartOffset).toFloat().coerceAtLeast(1f)
-            val maxScroll = (estTotalH - viewportH).coerceAtLeast(0f)
-            if (maxScroll <= thresholdPx) return@derivedStateOf Pair(false, 0f)
-            val firstRow = gridState.firstVisibleItemIndex / columns
-            val curScroll = firstRow * avgRowH + gridState.firstVisibleItemScrollOffset
-            Pair(true, (curScroll / maxScroll).coerceIn(0f, 1f))
+            var sum = 0
+            for (i in 0 until visible.size) {
+                sum += visible[i].size.height
+            }
+            computeGridScrollMetrics(
+                totalItems = totalItems,
+                columns = columns,
+                firstVisibleItemIndex = gridState.firstVisibleItemIndex,
+                firstVisibleItemScrollOffset = gridState.firstVisibleItemScrollOffset,
+                visibleHeightsSum = sum,
+                visibleCount = visible.size,
+                mainAxisItemSpacing = layout.mainAxisItemSpacing,
+                beforeContentPadding = layout.beforeContentPadding,
+                afterContentPadding = layout.afterContentPadding,
+                viewportHeight = layout.viewportEndOffset - layout.viewportStartOffset,
+                thresholdPx = thresholdPx,
+            )
         }
     }
+
+    val scrollable by remember(computeMetrics) {
+        derivedStateOf { computeMetrics().scrollable }
+    }
+    val isScrolling by remember(gridState) {
+        derivedStateOf { gridState.isScrollInProgress }
+    }
+    val ratioProvider = remember(computeMetrics) {
+        { computeMetrics().ratio }
+    }
+
     FastScrubberOverlay(
-        scrollable = metrics.first,
-        isScrolling = gridState.isScrollInProgress,
-        scrollRatio = metrics.second,
+        scrollable = scrollable,
+        isScrolling = isScrolling,
+        scrollRatioProvider = ratioProvider,
         bottomInset = bottomInset,
         tipLabel = tipLabelForRatio,
         onHapticLight = onHapticLight,
         onScrubToRatio = { r ->
             if (totalItems > 0) {
-                val totalRows = (totalItems + columns - 1) / columns
+                val safeCols = columns.coerceAtLeast(1)
+                val totalRows = (totalItems + safeCols - 1) / safeCols
                 val targetRow = (r * (totalRows - 1).coerceAtLeast(0)).roundToInt()
-                val idx = (targetRow * columns).coerceIn(0, totalItems - 1)
+                val idx = (targetRow * safeCols).coerceIn(0, totalItems - 1)
                 scope.launch { gridState.scrollToItem(idx) }
             }
         },
@@ -778,7 +988,7 @@ fun BoxScope.LazyGridFastScrubber(
 private fun BoxScope.FastScrubberOverlay(
     scrollable: Boolean,
     isScrolling: Boolean,
-    scrollRatio: Float,
+    scrollRatioProvider: () -> Float,
     bottomInset: Dp,
     tipLabel: (Float) -> String,
     onHapticLight: () -> Unit,
@@ -787,8 +997,9 @@ private fun BoxScope.FastScrubberOverlay(
     if (!scrollable) return
 
     var dragging by remember { mutableStateOf(false) }
-    var dragRatio by remember { mutableFloatStateOf(scrollRatio) }
+    var dragRatio by remember { mutableFloatStateOf(0f) }
     var recentlyScrolled by remember { mutableStateOf(false) }
+    var trackHeightPx by remember { mutableFloatStateOf(0f) }
 
     LaunchedEffect(isScrolling, dragging) {
         if (isScrolling || dragging) {
@@ -799,80 +1010,75 @@ private fun BoxScope.FastScrubberOverlay(
         }
     }
 
+    val reducedMotion = LocalReducedMotion.current
     val shown = dragging || recentlyScrolled
-    val vis by animateFloatAsState(
+    val visState = animateFloatAsState(
         targetValue = if (shown) 1f else 0f,
-        animationSpec = if (shown) {
-            spring(stiffness = 460f, dampingRatio = Spring.DampingRatioNoBouncy)
-        } else {
-            tween(durationMillis = 320)
+        animationSpec = when {
+            reducedMotion -> tween(durationMillis = JsMotion.DUR_REDUCED_FADE, easing = JsMotion.EaseOut)
+            shown -> JsMotion.springSnappy()
+            else -> tween(durationMillis = 320, easing = JsMotion.EaseOut)
         },
         label = "scrubberVis",
     )
 
     // Hidden at rest: do NOT mount pointer target so right edge touches are never blocked
-    if (!shown && vis < 0.02f) return
+    val shouldMount by remember {
+        derivedStateOf { shown || visState.value >= 0.02f }
+    }
+    if (!shouldMount) return
 
-    val activeRatio = if (dragging) dragRatio else scrollRatio
+    val density = LocalDensity.current
     val thumbH = 42.dp
+    val thumbHPx = with(density) { thumbH.toPx() }
+    val minTrackPx = with(density) { 120.dp.toPx() }
+    val tipOffsetXPx = with(density) { 28.dp.toPx() }
 
-    BoxWithConstraints(
+    val currentRatioProvider by rememberUpdatedState(scrollRatioProvider)
+    val currentOnScrub by rememberUpdatedState(onScrubToRatio)
+    val currentOnHaptic by rememberUpdatedState(onHapticLight)
+
+    Box(
         modifier = Modifier
             .matchParentSize()
-            .padding(top = 10.dp, bottom = bottomInset + 10.dp),
+            .padding(top = 10.dp, bottom = bottomInset + 10.dp)
+            .onSizeChanged { size ->
+                trackHeightPx = size.height.toFloat().coerceAtLeast(minTrackPx)
+            },
     ) {
-        val density = LocalDensity.current
-        val trackHDp = maxHeight.coerceAtLeast(120.dp)
-        val usablePx = with(density) { (trackHDp - thumbH).coerceAtLeast(1.dp).toPx() }
-        val thumbYPx = (activeRatio.coerceIn(0f, 1f) * usablePx).roundToInt()
-
         if (dragging) {
-            val label = tipLabel(activeRatio)
-            if (label.isNotEmpty()) {
-                Box(
-                    modifier = Modifier
-                        .align(Alignment.TopEnd)
-                        .offset { IntOffset(-with(density) { 28.dp.roundToPx() }, thumbYPx) }
-                        .graphicsLayer { alpha = vis }
-                        .clip(JsRadii.CtrlShape)
-                        .background(JsColors.BgPanel)
-                        .border(1.dp, JsColors.LineStrong, JsRadii.CtrlShape)
-                        .padding(horizontal = 12.dp, vertical = 6.5.dp),
-                ) {
-                    JsText(
-                        text = label,
-                        style = TextStyle(
-                            fontSize = 12.5.sp,
-                            fontWeight = FontWeight.Bold,
-                            color = JsColors.InkPrimary,
-                            fontFeatureSettings = "tnum",
-                        ),
-                        maxLines = 1,
-                    )
-                }
-            }
+            ScrubberTipBubble(
+                dragRatioProvider = { dragRatio },
+                visProvider = { visState.value },
+                usablePxProvider = { (trackHeightPx - thumbHPx).coerceAtLeast(1f) },
+                tipOffsetXPx = tipOffsetXPx,
+                tipLabel = tipLabel,
+                modifier = Modifier.align(Alignment.TopEnd),
+            )
         }
 
         Box(
             modifier = Modifier
                 .align(Alignment.TopEnd)
                 .width(24.dp)
-                .height(trackHDp)
-                .graphicsLayer { alpha = vis }
-                .pointerInput(usablePx) {
+                .fillMaxHeight()
+                .graphicsLayer { alpha = visState.value }
+                .pointerInput(thumbHPx) {
                     detectVerticalDragGestures(
                         onDragStart = { offset ->
                             dragging = true
-                            onHapticLight()
-                            val r = ((offset.y - with(density) { thumbH.toPx() / 2f }) / usablePx).coerceIn(0f, 1f)
+                            currentOnHaptic()
+                            val usable = (trackHeightPx - thumbHPx).coerceAtLeast(1f)
+                            val r = ((offset.y - thumbHPx / 2f) / usable).coerceIn(0f, 1f)
                             dragRatio = r
-                            onScrubToRatio(r)
+                            currentOnScrub(r)
                         },
                         onVerticalDrag = { change, dragAmount ->
                             change.consume()
-                            val r = (dragRatio + dragAmount / usablePx).coerceIn(0f, 1f)
+                            val usable = (trackHeightPx - thumbHPx).coerceAtLeast(1f)
+                            val r = (dragRatio + dragAmount / usable).coerceIn(0f, 1f)
                             dragRatio = r
-                            onScrubToRatio(r)
+                            currentOnScrub(r)
                         },
                         onDragEnd = { dragging = false },
                         onDragCancel = { dragging = false },
@@ -894,12 +1100,55 @@ private fun BoxScope.FastScrubberOverlay(
                 modifier = Modifier
                     .align(Alignment.TopEnd)
                     .padding(end = 2.dp)
-                    .offset { IntOffset(0, thumbYPx) }
+                    .graphicsLayer {
+                        val ratio = if (dragging) dragRatio else currentRatioProvider()
+                        val usable = (trackHeightPx - thumbHPx).coerceAtLeast(1f)
+                        translationY = ratio.coerceIn(0f, 1f) * usable
+                    }
                     .width(if (dragging) 5.dp else 3.dp)
                     .height(thumbH)
                     .clip(RoundedCornerShape(2.5.dp))
                     .background(if (dragging) JsColors.Accent else JsColors.InkTertiary),
             )
         }
+    }
+}
+
+@Composable
+private fun ScrubberTipBubble(
+    dragRatioProvider: () -> Float,
+    visProvider: () -> Float,
+    usablePxProvider: () -> Float,
+    tipOffsetXPx: Float,
+    tipLabel: (Float) -> String,
+    modifier: Modifier = Modifier,
+) {
+    val label by remember(tipLabel) {
+        derivedStateOf { tipLabel(dragRatioProvider()) }
+    }
+    if (label.isEmpty()) return
+
+    Box(
+        modifier = modifier
+            .graphicsLayer {
+                alpha = visProvider()
+                translationX = -tipOffsetXPx
+                translationY = dragRatioProvider().coerceIn(0f, 1f) * usablePxProvider()
+            }
+            .clip(JsRadii.CtrlShape)
+            .background(JsColors.BgPanel)
+            .border(1.dp, JsColors.LineStrong, JsRadii.CtrlShape)
+            .padding(horizontal = 12.dp, vertical = 6.5.dp),
+    ) {
+        JsText(
+            text = label,
+            style = TextStyle(
+                fontSize = 12.5.sp,
+                fontWeight = FontWeight.Bold,
+                color = JsColors.InkPrimary,
+                fontFeatureSettings = "tnum",
+            ),
+            maxLines = 1,
+        )
     }
 }

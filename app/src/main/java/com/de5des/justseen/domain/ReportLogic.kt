@@ -6,27 +6,28 @@ import com.de5des.justseen.model.PosterPick
 import com.de5des.justseen.model.ReportSummary
 import com.de5des.justseen.model.StatBucket
 
-private fun addBucket(list: MutableList<StatBucket>, label: String) {
-    if (label.trim().isEmpty()) return
-    val idx = list.indexOfFirst { it.label == label }
-    if (idx >= 0) {
-        list[idx] = list[idx].copy(count = list[idx].count + 1)
-    } else {
-        list.add(StatBucket(label = label, count = 1))
+private fun isTrimmedEmpty(s: String): Boolean {
+    for (i in 0 until s.length) {
+        if (s[i] > ' ') return false
     }
+    return true
 }
 
-private fun sortBuckets(list: MutableList<StatBucket>) {
-    // Insertion sort preserves deterministic order on equal counts (identical to Blood implementation)
-    for (i in 1 until list.size) {
-        var j = i
-        while (j > 0 && list[j].count > list[j - 1].count) {
-            val tmp = list[j]
-            list[j] = list[j - 1]
-            list[j - 1] = tmp
-            j--
-        }
+private fun addBucket(counts: LinkedHashMap<String, Int>, label: String) {
+    if (isTrimmedEmpty(label)) return
+    val prev = counts[label]
+    counts[label] = if (prev == null) 1 else prev + 1
+}
+
+private fun toSortedBuckets(counts: LinkedHashMap<String, Int>): List<StatBucket> {
+    if (counts.isEmpty()) return emptyList()
+    val list = ArrayList<StatBucket>(counts.size)
+    for ((label, count) in counts) {
+        list.add(StatBucket(label = label, count = count))
     }
+    // Stable sort preserves deterministic first-seen order on equal counts
+    list.sortWith { a, b -> b.count.compareTo(a.count) }
+    return list
 }
 
 private fun decadeOf(year: String): String =
@@ -58,11 +59,17 @@ private fun estimatedMinutes(m: MovieEntry): Long {
 
 private fun parseDateYm(date: String): Pair<Int, Int> {
     if (date.length < 7 || date[4] != '-') return 0 to 0
-    val yStr = date.substring(0, 4)
-    val mStr = date.substring(5, 7)
-    if (!yStr.all { it in '0'..'9' } || !mStr.all { it in '0'..'9' }) return 0 to 0
-    val y = yStr.toInt()
-    val m = mStr.toInt()
+    val y0 = date[0] - '0'
+    val y1 = date[1] - '0'
+    val y2 = date[2] - '0'
+    val y3 = date[3] - '0'
+    val m0 = date[5] - '0'
+    val m1 = date[6] - '0'
+    if (y0 !in 0..9 || y1 !in 0..9 || y2 !in 0..9 || y3 !in 0..9 || m0 !in 0..9 || m1 !in 0..9) {
+        return 0 to 0
+    }
+    val y = y0 * 1000 + y1 * 100 + y2 * 10 + y3
+    val m = m0 * 10 + m1
     if (y !in 1900..2999 || m !in 1..12) return 0 to 0
     return y to m
 }
@@ -180,8 +187,8 @@ private data class PosterCandidate(
 
 private fun featuredScore(
     c: PosterCandidate,
-    topGenres: List<String>,
-    topDirs: List<String>,
+    topGenres: Set<String>,
+    topDirs: Set<String>,
 ): Double {
     val r = c.pick.tmdbRating
     val vc = c.tmdbVoteCount
@@ -245,10 +252,10 @@ fun computeReportForPeriod(
     var tvCount = 0
     var totalWatches = 0
     var totalMinutes = 0L
-    val genres = mutableListOf<StatBucket>()
-    val directors = mutableListOf<StatBucket>()
-    val decades = mutableListOf<StatBucket>()
-    val cands = mutableListOf<PosterCandidate>()
+    val genreCounts = LinkedHashMap<String, Int>()
+    val directorCounts = LinkedHashMap<String, Int>()
+    val decadeCounts = LinkedHashMap<String, Int>()
+    val cands = ArrayList<PosterCandidate>(movies.size)
 
     for (m in movies) {
         val w = watchesInPrefix(m, prefix)
@@ -258,10 +265,10 @@ fun computeReportForPeriod(
         if (m.mediaType == "tv") tvCount++ else movieCount++
         totalMinutes += estimatedMinutes(m) * w.toLong()
 
-        for (g in m.genres) addBucket(genres, g)
-        if (m.director.isNotEmpty()) addBucket(directors, m.director)
+        for (g in m.genres) addBucket(genreCounts, g)
+        if (m.director.isNotEmpty()) addBucket(directorCounts, m.director)
         val dec = decadeOf(m.year)
-        if (dec.isNotEmpty()) addBucket(decades, dec)
+        if (dec.isNotEmpty()) addBucket(decadeCounts, dec)
 
         val disp = posterDisplayUri(m)
         if (disp.isNotEmpty()) {
@@ -278,7 +285,7 @@ fun computeReportForPeriod(
                     director = m.director.trim(),
                     primaryGenre = m.genres.firstOrNull().orEmpty(),
                     genres = m.genres,
-                    hasOverview = m.overview.trim().isNotEmpty(),
+                    hasOverview = !isTrimmedEmpty(m.overview),
                     tmdbVoteCount = m.tmdbVoteCount,
                     watches = w,
                 ),
@@ -286,25 +293,34 @@ fun computeReportForPeriod(
         }
     }
 
-    sortBuckets(genres)
-    sortBuckets(directors)
-    sortBuckets(decades)
+    val genres = toSortedBuckets(genreCounts)
+    val directors = toSortedBuckets(directorCounts)
+    val decades = toSortedBuckets(decadeCounts)
 
     val topPosters = mutableListOf<PosterPick>()
     var customPosters = false
     if (customKeys.isNotEmpty()) {
+        val candByKey = HashMap<String, PosterPick>(cands.size * 4 / 3 + 1)
+        for (c in cands) {
+            candByKey.putIfAbsent(c.pick.key, c.pick)
+        }
+        val seenKeys = HashSet<String>(8)
         for (ck in customKeys) {
             if (topPosters.size >= 6) break
-            if (topPosters.any { it.key == ck }) continue
-            val hit = cands.firstOrNull { it.pick.key == ck }
-            if (hit != null) topPosters.add(hit.pick)
+            if (!seenKeys.add(ck)) continue
+            val hit = candByKey[ck]
+            if (hit != null) topPosters.add(hit)
         }
         if (topPosters.isNotEmpty()) customPosters = true
     }
 
     if (!customPosters && cands.isNotEmpty()) {
-        val topG = genres.take(3).map { it.label }
-        val topD = directors.take(5).map { it.label }
+        val topG = HashSet<String>(4).apply {
+            for (i in 0 until minOf(3, genres.size)) add(genres[i].label)
+        }
+        val topD = HashSet<String>(8).apply {
+            for (i in 0 until minOf(5, directors.size)) add(directors[i].label)
+        }
         var candMovieCnt = 0
         for (c in cands) {
             c.score = featuredScore(c, topG, topD)

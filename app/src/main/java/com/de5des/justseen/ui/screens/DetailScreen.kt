@@ -1,5 +1,7 @@
 package com.de5des.justseen.ui.screens
 
+import androidx.compose.animation.animateContentSize
+import androidx.compose.animation.core.snap
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
@@ -35,10 +37,12 @@ import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import com.de5des.justseen.domain.entryKey
 import com.de5des.justseen.domain.findMovieIdx
 import com.de5des.justseen.domain.formatRating1dp
 import com.de5des.justseen.domain.joinTags
 import com.de5des.justseen.domain.posterDisplayUri
+import com.de5des.justseen.domain.posterRemoteUrl
 import com.de5des.justseen.ui.AppUiState
 import com.de5des.justseen.ui.JustSeenViewModel
 import com.de5des.justseen.ui.components.BackIconButton
@@ -47,6 +51,10 @@ import com.de5des.justseen.ui.components.IconArrowRight
 import com.de5des.justseen.ui.components.JsText
 import com.de5des.justseen.ui.components.NoticeBar
 import com.de5des.justseen.ui.components.PosterImage
+import com.de5des.justseen.ui.image.posterCacheKey
+import com.de5des.justseen.ui.motion.JsMotion
+import com.de5des.justseen.ui.motion.LocalReducedMotion
+import com.de5des.justseen.ui.motion.motionPressScale
 import com.de5des.justseen.ui.theme.JsColors
 import com.de5des.justseen.ui.theme.JsRadii
 import com.de5des.justseen.ui.theme.JsType
@@ -63,6 +71,7 @@ fun DetailScreen(
     val bottomInset = WindowInsets.navigationBars.asPaddingValues().calculateBottomPadding()
     val scrollPadBottom = bottomInset + 36.dp
     val ctaLabel = if (mediaType == "tv") "记下一季" else "再刷一次"
+    val reducedMotion = LocalReducedMotion.current
 
     val idx = remember(state.movies, mediaType, tmdbId) {
         findMovieIdx(state.movies, mediaType, tmdbId)
@@ -93,7 +102,13 @@ fun DetailScreen(
         }
 
         val m = state.movies[idx]
+        val key = remember(m.mediaType, m.tmdbId) { entryKey(m.mediaType, m.tmdbId) }
         val uri = remember(m.localPosterUri, m.posterPath) { posterDisplayUri(m) }
+        val fallbackUri = remember(m.localPosterUri, m.posterPath) {
+            if (m.localPosterUri.isNotEmpty() && m.posterPath.isNotEmpty()) posterRemoteUrl(m.posterPath) else null
+        }
+        val detailCacheKey = remember(key) { posterCacheKey(key, "detail") }
+        val gridPlaceholderKey = remember(key) { posterCacheKey(key, "grid") }
         val dateIsNum = !m.dateUnknown && m.watchedDate.trim().isNotEmpty()
         val wdate = if (dateIsNum) m.watchedDate else "未知日期"
         val scoreStr = formatRating1dp(m.tmdbRating)
@@ -116,6 +131,7 @@ fun DetailScreen(
             val editPressed = editInteraction.collectIsPressedAsState().value
             Box(
                 modifier = Modifier
+                    .motionPressScale(editInteraction, reducedMotion)
                     .clip(JsRadii.CtrlShape)
                     .graphicsLayer { alpha = if (editPressed) 0.60f else 1f }
                     .clickable(interactionSource = editInteraction, indication = null) {
@@ -166,7 +182,16 @@ fun DetailScreen(
                         contentAlignment = Alignment.Center,
                     ) {
                         if (uri.isNotEmpty()) {
-                            PosterImage(uri = uri, contentDescription = m.title, modifier = Modifier.fillMaxSize())
+                            PosterImage(
+                                uri = uri,
+                                contentDescription = m.title,
+                                targetWidthDp = 114.dp,
+                                targetHeightDp = 171.dp,
+                                cacheKey = detailCacheKey,
+                                placeholderCacheKey = gridPlaceholderKey,
+                                fallbackUri = fallbackUri,
+                                modifier = Modifier.fillMaxSize(),
+                            )
                         } else {
                             JsText(text = "无海报", style = JsType.Sub)
                         }
@@ -281,6 +306,7 @@ fun DetailScreen(
                     modifier = Modifier
                         .fillMaxWidth()
                         .height(48.dp)
+                        .motionPressScale(ctaInteraction, reducedMotion)
                         .clip(JsRadii.CtrlShape)
                         .background(if (ctaPressed) JsColors.BgActive else JsColors.BgCta)
                         .border(1.2.dp, JsColors.Accent, JsRadii.CtrlShape)
@@ -336,7 +362,13 @@ fun DetailScreen(
                 }
 
                 // Watch Logs Index (Book-index frameless rows)
-                Column(modifier = Modifier.fillMaxWidth()) {
+                Column(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .animateContentSize(
+                            animationSpec = if (reducedMotion) snap() else JsMotion.springSnappy(),
+                        ),
+                ) {
                     val logUnit = if (m.mediaType == "tv") "条" else "次"
                     Row(
                         modifier = Modifier
@@ -432,6 +464,7 @@ fun DetailScreen(
                     val delPressed = delInteraction.collectIsPressedAsState().value
                     Box(
                         modifier = Modifier
+                            .motionPressScale(delInteraction, reducedMotion)
                             .clip(JsRadii.CtrlShape)
                             .graphicsLayer { alpha = if (delPressed) 0.55f else 1f }
                             .clickable(interactionSource = delInteraction, indication = null) {

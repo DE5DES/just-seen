@@ -36,6 +36,16 @@ private fun movieMatchesToken(m: MovieEntry, qLower: String): Boolean {
     return false
 }
 
+private fun movieMatchesPrepared(m: MovieEntry, qLower: String, tokens: List<String>): Boolean {
+    if (qLower.isEmpty()) return true
+    if (movieMatchesToken(m, qLower)) return true
+    if (tokens.size <= 1) return false
+    for (i in tokens.indices) {
+        if (!movieMatchesToken(m, tokens[i])) return false
+    }
+    return true
+}
+
 /**
  * Match full query first, then fall back to space-separated AND tokens (e.g. "沙丘 2021", "诺兰 剧情").
  */
@@ -43,6 +53,7 @@ fun movieMatchesQuery(m: MovieEntry, rawQuery: String): Boolean {
     val q = toAsciiLower(rawQuery.trim())
     if (q.isEmpty()) return true
     if (movieMatchesToken(m, q)) return true
+    if (q.indexOf(' ') < 0 && q.indexOf('\t') < 0) return false
     val tokens = q.split(' ', '\t').filter { it.isNotEmpty() }
     if (tokens.size <= 1) return false
     return tokens.all { movieMatchesToken(m, it) }
@@ -81,9 +92,30 @@ fun visibleMovies(
 }
 
 fun localSearchMovies(movies: List<MovieEntry>, query: String): List<MovieEntry> {
-    val q = query.trim()
+    val q = toAsciiLower(query.trim())
     if (q.isEmpty()) return emptyList()
-    return movies.filter { movieMatchesQuery(it, q) }.sortedWith(WatchDateComparator)
+    val tokens = if (q.indexOf(' ') >= 0 || q.indexOf('\t') >= 0) {
+        q.split(' ', '\t').filter { it.isNotEmpty() }
+    } else {
+        emptyList()
+    }
+    val matched = ArrayList<MovieEntry>()
+    for (m in movies) {
+        if (movieMatchesPrepared(m, q, tokens)) {
+            matched.add(m)
+        }
+    }
+    matched.sortWith(WatchDateComparator)
+    return matched
+}
+
+fun buildLibraryKeySet(movies: List<MovieEntry>): Set<String> {
+    if (movies.isEmpty()) return emptySet()
+    val set = HashSet<String>(movies.size * 4 / 3 + 1)
+    for (m in movies) {
+        set.add(entryKey(m.mediaType, m.tmdbId))
+    }
+    return set
 }
 
 fun collectAllGenres(movies: List<MovieEntry>, filterMedia: String): List<String> {
@@ -412,11 +444,17 @@ fun decodeAndMergeBackup(existing: List<MovieEntry>, rawJson: String): BackupMer
         ?: return null
 
     val result = existing.toMutableList()
+    val indexByKey = HashMap<String, Int>(result.size * 4 / 3 + 16)
+    for (i in result.indices) {
+        val cur = result[i]
+        indexByKey.putIfAbsent(entryKey(cur.mediaType, cur.tmdbId), i)
+    }
     var added = 0
     var updated = 0
     for (incoming in bundle.movies) {
         val mt = if (incoming.mediaType == "tv") "tv" else "movie"
-        val idx = findMovieIdx(result, mt, incoming.tmdbId)
+        val key = entryKey(mt, incoming.tmdbId)
+        val idx = indexByKey[key] ?: -1
         if (idx >= 0) {
             val cur = result[idx]
             val keptLocalUri = if (cur.posterPath == incoming.posterPath) cur.localPosterUri else ""
@@ -429,6 +467,7 @@ fun decodeAndMergeBackup(existing: List<MovieEntry>, rawJson: String): BackupMer
             updated++
         } else {
             result.add(incoming.copy(mediaType = mt, localPosterUri = ""))
+            indexByKey[key] = result.lastIndex
             added++
         }
     }

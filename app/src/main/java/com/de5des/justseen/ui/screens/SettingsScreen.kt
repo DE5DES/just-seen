@@ -1,5 +1,11 @@
 package com.de5des.justseen.ui.screens
 
+import androidx.compose.animation.AnimatedVisibility
+import androidx.compose.animation.core.tween
+import androidx.compose.animation.expandVertically
+import androidx.compose.animation.fadeIn
+import androidx.compose.animation.fadeOut
+import androidx.compose.animation.shrinkVertically
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.interaction.MutableInteractionSource
@@ -44,6 +50,8 @@ import com.de5des.justseen.ui.components.JsText
 import com.de5des.justseen.ui.components.NoticeBar
 import com.de5des.justseen.ui.components.SolidConcreteButton
 import com.de5des.justseen.ui.components.SolidPrimaryButton
+import com.de5des.justseen.ui.motion.JsMotion
+import com.de5des.justseen.ui.motion.LocalReducedMotion
 import com.de5des.justseen.ui.theme.JsColors
 import com.de5des.justseen.ui.theme.JsType
 import kotlin.math.max
@@ -61,6 +69,23 @@ fun SettingsScreen(
     val keyConfigured = state.config.apiKey.trim().isNotEmpty()
     val proxyLabel = state.config.proxyHost.trim().ifEmpty { "直连官方" }
     val scrollState = rememberScrollState()
+    val reducedMotion = LocalReducedMotion.current
+    val accordionEnter = if (reducedMotion) {
+        fadeIn(tween(JsMotion.DUR_REDUCED_FADE, easing = JsMotion.EaseOut))
+    } else {
+        expandVertically(
+            animationSpec = tween(JsMotion.DUR_STD, easing = JsMotion.EaseOut),
+            expandFrom = Alignment.Top,
+        ) + fadeIn(tween(JsMotion.DUR_FAST, easing = JsMotion.EaseOut))
+    }
+    val accordionExit = if (reducedMotion) {
+        fadeOut(tween(JsMotion.DUR_REDUCED_FADE, easing = JsMotion.EaseOut))
+    } else {
+        shrinkVertically(
+            animationSpec = tween(180, easing = JsMotion.EaseOut),
+            shrinkTowards = Alignment.Top,
+        ) + fadeOut(tween(120, easing = JsMotion.EaseOut))
+    }
 
     Column(
         modifier = Modifier
@@ -123,7 +148,12 @@ fun SettingsScreen(
                             ),
                         )
                     }
-                    if (state.settingsKeyOpen) {
+                    AnimatedVisibility(
+                        visible = state.settingsKeyOpen,
+                        enter = accordionEnter,
+                        exit = accordionExit,
+                        label = "settingsKeyAccordion",
+                    ) {
                         Column(
                             modifier = Modifier
                                 .fillMaxWidth()
@@ -177,7 +207,12 @@ fun SettingsScreen(
                             maxLines = 1,
                         )
                     }
-                    if (state.settingsProxyOpen) {
+                    AnimatedVisibility(
+                        visible = state.settingsProxyOpen,
+                        enter = accordionEnter,
+                        exit = accordionExit,
+                        label = "settingsProxyAccordion",
+                    ) {
                         Column(
                             modifier = Modifier
                                 .fillMaxWidth()

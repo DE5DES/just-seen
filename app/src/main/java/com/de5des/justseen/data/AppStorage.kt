@@ -1,5 +1,7 @@
 package com.de5des.justseen.data
 
+import com.de5des.justseen.domain.entryKey
+import com.de5des.justseen.domain.localPosterFileIfExists
 import com.de5des.justseen.model.AppConfig
 import com.de5des.justseen.model.AppJson
 import com.de5des.justseen.model.MovieEntry
@@ -11,6 +13,9 @@ import kotlinx.serialization.encodeToString
 import okhttp3.OkHttpClient
 import okhttp3.Request
 import java.io.File
+
+private val SAFE_ID_REGEX = Regex("[^0-9a-zA-Z_-]")
+private val EXT_REGEX = Regex("\\.[a-z]+$", RegexOption.IGNORE_CASE)
 
 /**
  * Pure local atomic JSON storage with lossless one-time migration from legacy blood-native.json.
@@ -77,13 +82,36 @@ class AppStorage(
         }
     }
 
+    /**
+     * Filter entries missing a valid local cached poster on [Dispatchers.IO] so UI thread never performs
+     * synchronous `File.exists()` / `File.length()` syscalls across 900+ items.
+     */
+    suspend fun filterMissingPosters(
+        movies: List<MovieEntry>,
+        failedKeys: Set<String>,
+        limit: Int,
+    ): List<MovieEntry> = withContext(Dispatchers.IO) {
+        if (limit <= 0 || movies.isEmpty()) return@withContext emptyList()
+        val pending = ArrayList<MovieEntry>(minOf(limit, movies.size))
+        for (m in movies) {
+            if (pending.size >= limit) break
+            if (m.posterPath.isEmpty()) continue
+            val key = entryKey(m.mediaType, m.tmdbId)
+            if (key in failedKeys) continue
+            if (localPosterFileIfExists(m.localPosterUri) == null) {
+                pending.add(m)
+            }
+        }
+        pending
+    }
+
     suspend fun cachePoster(url: String, entryKey: String): String = withContext(Dispatchers.IO) {
         if (url.isBlank() || entryKey.isBlank()) return@withContext ""
         if (!postersDir.exists()) postersDir.mkdirs()
-        val safeId = entryKey.replace(Regex("[^0-9a-zA-Z_-]"), "")
+        val safeId = entryKey.replace(SAFE_ID_REGEX, "")
         val base = url.substringAfterLast('/')
-            .replace(Regex("\\.[a-z]+$", RegexOption.IGNORE_CASE), "")
-            .replace(Regex("[^0-9a-zA-Z_-]"), "")
+            .replace(EXT_REGEX, "")
+            .replace(SAFE_ID_REGEX, "")
         val dest = File(postersDir, "poster_${safeId}_$base.jpg")
         if (dest.exists() && dest.length() > 0L) {
             return@withContext "file://${dest.absolutePath}"

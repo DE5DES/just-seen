@@ -154,14 +154,33 @@ fun posterRemoteUrl(path: String): String =
 fun posterDisplayUri(m: MovieEntry): String =
     if (m.localPosterUri.isNotEmpty()) m.localPosterUri else posterRemoteUrl(m.posterPath)
 
-fun localPosterFileIfExists(uri: String): File? {
+/**
+ * Parse a local poster URI/path into a [File] without touching the filesystem (0 stat/exists syscalls).
+ * Returns null for blank strings and remote/content URIs.
+ */
+fun resolveLocalPosterFileNoStat(uri: String): File? {
     if (uri.isBlank()) return null
-    val path = if (uri.startsWith("file://")) {
-        runCatching { URI(uri).path }.getOrNull() ?: uri.removePrefix("file://")
-    } else {
-        uri
+    val trimmed = uri.trim()
+    val path = when {
+        trimmed.startsWith("file://") -> {
+            val raw = trimmed.removePrefix("file://")
+            if (raw.startsWith("/") && raw.indexOf('%') < 0 && raw.indexOf('?') < 0 && raw.indexOf('#') < 0) {
+                raw
+            } else {
+                runCatching { URI(trimmed).path }.getOrNull() ?: raw
+            }
+        }
+        trimmed.startsWith("http://", ignoreCase = true) ||
+            trimmed.startsWith("https://", ignoreCase = true) ||
+            trimmed.startsWith("content://", ignoreCase = true) -> return null
+        else -> trimmed
     }
-    val f = File(path)
+    if (path.isBlank()) return null
+    return File(path)
+}
+
+fun localPosterFileIfExists(uri: String): File? {
+    val f = resolveLocalPosterFileNoStat(uri) ?: return null
     return if (f.exists() && f.length() > 0L) f else null
 }
 
@@ -170,17 +189,40 @@ fun formatToday(c: ClockDate): String =
 
 fun formatTwoDigit(n: Int): String = if (n < 10) "0$n" else "$n"
 
+private fun asciiLowerChar(ch: Char): Char =
+    if (ch in 'A'..'Z') (ch.code + 32).toChar() else ch
+
 fun toAsciiLower(s: String): String {
     val sb = StringBuilder(s.length)
     for (ch in s) {
-        sb.append(if (ch in 'A'..'Z') (ch.code + 32).toChar() else ch)
+        sb.append(asciiLowerChar(ch))
     }
     return sb.toString()
 }
 
+/**
+ * Zero-allocation ASCII case-insensitive substring check.
+ * [needleLower] must already be ASCII-lowercased (matches `toAsciiLower(haystack).contains(needleLower)`).
+ */
 fun containsCi(haystack: String, needleLower: String): Boolean {
-    if (needleLower.isEmpty()) return true
-    return toAsciiLower(haystack).contains(needleLower)
+    val nLen = needleLower.length
+    if (nLen == 0) return true
+    val hLen = haystack.length
+    if (nLen > hLen) return false
+    val first = needleLower[0]
+    val maxStart = hLen - nLen
+    var i = 0
+    while (i <= maxStart) {
+        if (asciiLowerChar(haystack[i]) == first) {
+            var j = 1
+            while (j < nLen && asciiLowerChar(haystack[i + j]) == needleLower[j]) {
+                j++
+            }
+            if (j == nLen) return true
+        }
+        i++
+    }
+    return false
 }
 
 fun joinTags(tags: List<String>): String = tags.joinToString(" / ")

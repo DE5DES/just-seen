@@ -1,5 +1,12 @@
 package com.de5des.justseen.ui.screens
 
+import androidx.compose.animation.AnimatedContent
+import androidx.compose.animation.SizeTransform
+import androidx.compose.animation.core.snap
+import androidx.compose.animation.core.tween
+import androidx.compose.animation.fadeIn
+import androidx.compose.animation.fadeOut
+import androidx.compose.animation.togetherWith
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.horizontalScroll
@@ -29,8 +36,10 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import com.de5des.justseen.domain.entryKey
 import com.de5des.justseen.domain.joinTags
 import com.de5des.justseen.domain.posterDisplayUri
+import com.de5des.justseen.domain.posterRemoteUrl
 import com.de5des.justseen.ui.AppUiState
 import com.de5des.justseen.ui.JustSeenViewModel
 import com.de5des.justseen.ui.components.BackIconButton
@@ -43,6 +52,9 @@ import com.de5des.justseen.ui.components.JsText
 import com.de5des.justseen.ui.components.PosterImage
 import com.de5des.justseen.ui.components.SolidConcreteButton
 import com.de5des.justseen.ui.components.SolidPrimaryButton
+import com.de5des.justseen.ui.image.posterCacheKey
+import com.de5des.justseen.ui.motion.JsMotion
+import com.de5des.justseen.ui.motion.LocalReducedMotion
 import com.de5des.justseen.ui.theme.JsColors
 import com.de5des.justseen.ui.theme.JsRadii
 import com.de5des.justseen.ui.theme.JsType
@@ -59,13 +71,18 @@ fun EditorScreen(
     val bottomPad = max(navBottom.value, imeBottom.value).dp + 34.dp
 
     val m = state.draft.movie
+    val key = remember(m.mediaType, m.tmdbId) { entryKey(m.mediaType, m.tmdbId) }
     val uri = remember(m.localPosterUri, m.posterPath) { posterDisplayUri(m) }
+    val fallbackUri = remember(m.localPosterUri, m.posterPath) {
+        if (m.localPosterUri.isNotEmpty() && m.posterPath.isNotEmpty()) posterRemoteUrl(m.posterPath) else null
+    }
     val modeTitle = when {
         state.draft.isRewatch -> if (m.mediaType == "tv") "记一季" else "再刷"
         state.draft.isEditing -> "改记录"
         else -> "记看过"
     }
     val scrollState = rememberScrollState()
+    val reducedMotion = LocalReducedMotion.current
 
     Column(
         modifier = Modifier
@@ -119,7 +136,16 @@ fun EditorScreen(
                                 .clip(JsRadii.PosterShape)
                                 .background(JsColors.BgWell),
                         ) {
-                            PosterImage(uri = uri, contentDescription = m.title, modifier = Modifier.fillMaxSize())
+                            PosterImage(
+                                uri = uri,
+                                contentDescription = m.title,
+                                targetWidthDp = 64.dp,
+                                targetHeightDp = 96.dp,
+                                cacheKey = posterCacheKey(key, "editor"),
+                                placeholderCacheKey = posterCacheKey(key, "grid"),
+                                fallbackUri = fallbackUri,
+                                modifier = Modifier.fillMaxSize(),
+                            )
                         }
                     }
                     Column(
@@ -204,28 +230,52 @@ fun EditorScreen(
                         onSelectRight = { vm.setDraftDateUnknown(true) },
                     )
 
-                    if (state.draft.dateUnknown) {
-                        JsText(
-                            text = "忘记具体哪天看的就选这一项，会归档在时间轴末尾。",
-                            style = JsType.Sub,
-                        )
-                    } else {
-                        Row(
-                            modifier = Modifier.fillMaxWidth(),
-                            horizontalArrangement = Arrangement.spacedBy(8.dp),
-                            verticalAlignment = Alignment.CenterVertically,
-                        ) {
-                            ConcreteTextField(
-                                value = state.draft.watchedDate,
-                                onValueChange = vm::editDraftDate,
-                                placeholder = "YYYY-MM-DD",
-                                mono = true,
-                                modifier = Modifier.weight(1f),
+                    AnimatedContent(
+                        targetState = state.draft.dateUnknown,
+                        transitionSpec = {
+                            val enter = fadeIn(
+                                animationSpec = tween(
+                                    durationMillis = if (reducedMotion) JsMotion.DUR_REDUCED_FADE else JsMotion.DUR_FAST,
+                                    easing = JsMotion.EaseOut,
+                                ),
                             )
-                            SolidConcreteButton(
-                                text = "今天",
-                                onClick = vm::setDraftToday,
+                            val exit = fadeOut(
+                                animationSpec = tween(
+                                    durationMillis = if (reducedMotion) JsMotion.DUR_REDUCED_FADE else 120,
+                                    easing = JsMotion.EaseOut,
+                                ),
                             )
+                            (enter togetherWith exit).using(
+                                SizeTransform(clip = false) { _, _ ->
+                                    if (reducedMotion) snap() else tween(JsMotion.DUR_STD, easing = JsMotion.EaseOut)
+                                },
+                            )
+                        },
+                        label = "editorDateModeContent",
+                    ) { isUnknown ->
+                        if (isUnknown) {
+                            JsText(
+                                text = "忘记具体哪天看的就选这一项，会归档在时间轴末尾。",
+                                style = JsType.Sub,
+                            )
+                        } else {
+                            Row(
+                                modifier = Modifier.fillMaxWidth(),
+                                horizontalArrangement = Arrangement.spacedBy(8.dp),
+                                verticalAlignment = Alignment.CenterVertically,
+                            ) {
+                                ConcreteTextField(
+                                    value = state.draft.watchedDate,
+                                    onValueChange = vm::editDraftDate,
+                                    placeholder = "YYYY-MM-DD",
+                                    mono = true,
+                                    modifier = Modifier.weight(1f),
+                                )
+                                SolidConcreteButton(
+                                    text = "今天",
+                                    onClick = vm::setDraftToday,
+                                )
+                            }
                         }
                     }
                 }

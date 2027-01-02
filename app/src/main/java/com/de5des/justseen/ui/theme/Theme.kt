@@ -1,12 +1,60 @@
 package com.de5des.justseen.ui.theme
 
+import android.database.ContentObserver
+import android.os.Handler
+import android.os.Looper
+import android.provider.Settings
 import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.runtime.Composable
+import androidx.compose.runtime.CompositionLocalProvider
+import androidx.compose.runtime.DisposableEffect
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import com.de5des.justseen.ui.motion.LocalReducedMotion
+import com.de5des.justseen.ui.motion.isSystemReducedMotion
+
+/**
+ * Observes system ANIMATOR_DURATION_SCALE and provides [LocalReducedMotion] to the entire UI tree.
+ */
+@Composable
+fun JustSeenMotionProvider(
+    content: @Composable () -> Unit,
+) {
+    val context = LocalContext.current
+    var reducedMotion by remember(context) {
+        mutableStateOf(isSystemReducedMotion(context))
+    }
+
+    DisposableEffect(context) {
+        val resolver = context.contentResolver
+        val uri = Settings.Global.getUriFor(Settings.Global.ANIMATOR_DURATION_SCALE)
+        val observer = object : ContentObserver(Handler(Looper.getMainLooper())) {
+            override fun onChange(selfChange: Boolean) {
+                reducedMotion = isSystemReducedMotion(context)
+            }
+        }
+        runCatching {
+            resolver.registerContentObserver(uri, false, observer)
+        }
+        reducedMotion = isSystemReducedMotion(context)
+        onDispose {
+            runCatching { resolver.unregisterContentObserver(observer) }
+        }
+    }
+
+    CompositionLocalProvider(LocalReducedMotion provides reducedMotion) {
+        content()
+    }
+}
 
 /**
  * Extreme Pure Monochrome ("极端纯黑白 · 无框极简") Design Tokens.

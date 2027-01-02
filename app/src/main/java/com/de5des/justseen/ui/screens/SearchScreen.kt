@@ -7,7 +7,6 @@ import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.interaction.collectIsPressedAsState
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
-import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
@@ -21,28 +20,31 @@ import androidx.compose.foundation.layout.navigationBars
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.statusBars
 import androidx.compose.foundation.layout.width
-import androidx.compose.foundation.rememberScrollState
-import androidx.compose.foundation.verticalScroll
+import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.collectAsState
+import androidx.compose.runtime.getValue
 import androidx.compose.runtime.remember
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.focus.FocusRequester
 import androidx.compose.ui.focus.focusRequester
+import androidx.compose.ui.platform.LocalConfiguration
 import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.ImeAction
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import com.de5des.justseen.domain.entryKey
 import com.de5des.justseen.domain.extractYear
-import com.de5des.justseen.domain.findMovieIdx
 import com.de5des.justseen.domain.formatRating1dp
 import com.de5des.justseen.domain.itemReleaseDate
 import com.de5des.justseen.domain.itemTitle
-import com.de5des.justseen.domain.localSearchMovies
 import com.de5des.justseen.domain.mediaLabel
 import com.de5des.justseen.domain.posterDisplayUri
 import com.de5des.justseen.domain.posterRemoteUrl
@@ -51,17 +53,18 @@ import com.de5des.justseen.model.TmdbMultiItem
 import com.de5des.justseen.ui.AppUiState
 import com.de5des.justseen.ui.JustSeenViewModel
 import com.de5des.justseen.ui.components.BackIconButton
-import com.de5des.justseen.ui.components.ColumnFastScrubber
 import com.de5des.justseen.ui.components.ConcreteTextField
 import com.de5des.justseen.ui.components.IconSearch
 import com.de5des.justseen.ui.components.InsetRule
 import com.de5des.justseen.ui.components.JsText
+import com.de5des.justseen.ui.components.LazyListFastScrubber
 import com.de5des.justseen.ui.components.MinimalSpinner
 import com.de5des.justseen.ui.components.NoticeBar
 import com.de5des.justseen.ui.components.PlainTextButton
 import com.de5des.justseen.ui.components.PosterImage
 import com.de5des.justseen.ui.components.SolidConcreteButton
 import com.de5des.justseen.ui.components.SolidPrimaryButton
+import com.de5des.justseen.ui.image.posterCacheKey
 import com.de5des.justseen.ui.theme.JsColors
 import com.de5des.justseen.ui.theme.JsRadii
 import com.de5des.justseen.ui.theme.JsType
@@ -76,12 +79,15 @@ fun SearchScreen(
     val navBottom = WindowInsets.navigationBars.asPaddingValues().calculateBottomPadding()
     val imeBottom = WindowInsets.ime.asPaddingValues().calculateBottomPadding()
     val bottomPad = max(navBottom.value, imeBottom.value).dp + 24.dp
+    val narrow = LocalConfiguration.current.screenWidthDp < 365
 
     val qTrimmed = state.searchQuery.trim()
-    val localHits = remember(state.movies, state.searchQuery) {
-        localSearchMovies(state.movies, state.searchQuery)
-    }
-    val scrollState = rememberScrollState()
+    val localHits by vm.searchLocalHitsFlow.collectAsState()
+    val localDisplay = remember(localHits) { localHits.take(15) }
+    val libraryKeys by vm.libraryKeySetFlow.collectAsState()
+    val tmdbDisplayCount = minOf(state.searchResults.size, 15)
+
+    val listState = rememberLazyListState()
     val focusRequester = remember { FocusRequester() }
 
     LaunchedEffect(Unit) {
@@ -90,13 +96,24 @@ fun SearchScreen(
         }
     }
 
-    BoxWithConstraints(
+    val showEmptyHint = !state.rematchActive && qTrimmed.isEmpty() && !state.searching && state.searchResults.isEmpty()
+    val showLocalSection = !state.rematchActive && qTrimmed.isNotEmpty() && localDisplay.isNotEmpty()
+    val showTmdbCta = qTrimmed.isNotEmpty() && !state.searching && state.searchResults.isEmpty()
+    val showTmdbResults = tmdbDisplayCount > 0
+
+    val totalLazyItems =
+        (if (state.searching) 1 else 0) +
+            (if (state.fetchingDetail) 1 else 0) +
+            (if (showEmptyHint) 1 else 0) +
+            (if (showLocalSection) 1 + localDisplay.size else 0) +
+            (if (showTmdbCta) 1 else 0) +
+            (if (showTmdbResults) 1 + tmdbDisplayCount else 0)
+
+    Box(
         modifier = Modifier
             .fillMaxSize()
             .background(JsColors.BgPure),
     ) {
-        val narrow = maxWidth < 365.dp
-
         Column(modifier = Modifier.fillMaxSize()) {
             Column(
                 modifier = Modifier
@@ -191,72 +208,83 @@ fun SearchScreen(
                     .fillMaxWidth()
                     .background(JsColors.BgPure),
             ) {
-                Column(
-                    modifier = Modifier
-                        .fillMaxSize()
-                        .verticalScroll(scrollState)
-                        .padding(bottom = bottomPad),
+                LazyColumn(
+                    state = listState,
+                    contentPadding = PaddingValues(bottom = bottomPad),
+                    modifier = Modifier.fillMaxSize(),
                 ) {
                     if (state.searching) {
-                        Row(
-                            modifier = Modifier
-                                .fillMaxWidth()
-                                .padding(28.dp),
-                            horizontalArrangement = Arrangement.spacedBy(10.dp, Alignment.CenterHorizontally),
-                            verticalAlignment = Alignment.CenterVertically,
-                        ) {
-                            MinimalSpinner(color = JsColors.Accent)
-                            JsText(text = "正在检索 TMDB...", style = JsType.Sub)
+                        item(key = "searching_spinner", contentType = "spinner") {
+                            Row(
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .padding(28.dp),
+                                horizontalArrangement = Arrangement.spacedBy(10.dp, Alignment.CenterHorizontally),
+                                verticalAlignment = Alignment.CenterVertically,
+                            ) {
+                                MinimalSpinner(color = JsColors.Accent)
+                                JsText(text = "正在检索 TMDB...", style = JsType.Sub)
+                            }
                         }
                     }
 
                     if (state.fetchingDetail) {
-                        Row(
-                            modifier = Modifier
-                                .fillMaxWidth()
-                                .padding(28.dp),
-                            horizontalArrangement = Arrangement.spacedBy(10.dp, Alignment.CenterHorizontally),
-                            verticalAlignment = Alignment.CenterVertically,
-                        ) {
-                            MinimalSpinner(color = JsColors.Accent)
-                            JsText(text = "正在加载影片资料...", style = JsType.Sub)
+                        item(key = "fetching_detail_spinner", contentType = "spinner") {
+                            Row(
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .padding(28.dp),
+                                horizontalArrangement = Arrangement.spacedBy(10.dp, Alignment.CenterHorizontally),
+                                verticalAlignment = Alignment.CenterVertically,
+                            ) {
+                                MinimalSpinner(color = JsColors.Accent)
+                                JsText(text = "正在加载影片资料...", style = JsType.Sub)
+                            }
                         }
                     }
 
-                    if (!state.rematchActive && qTrimmed.isEmpty() && !state.searching && state.searchResults.isEmpty()) {
-                        Column(
-                            modifier = Modifier
-                                .fillMaxWidth()
-                                .padding(horizontal = 24.dp, vertical = 72.dp),
-                            horizontalAlignment = Alignment.CenterHorizontally,
-                            verticalArrangement = Arrangement.spacedBy(10.dp),
-                        ) {
-                            IconSearch(JsColors.InkMuted)
-                            JsText(
-                                text = "查找已看记录，或去 TMDB 记新片",
-                                style = TextStyle(fontSize = 14.5.sp, fontWeight = FontWeight.Bold, color = JsColors.InkSecondary),
-                            )
-                            JsText(
-                                text = "输入后实时过滤本地片库，按回车或点 TMDB 搜新片",
-                                style = JsType.Micro.copy(textAlign = TextAlign.Center),
-                            )
+                    if (showEmptyHint) {
+                        item(key = "empty_hint", contentType = "empty_hint") {
+                            Column(
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .padding(horizontal = 24.dp, vertical = 72.dp),
+                                horizontalAlignment = Alignment.CenterHorizontally,
+                                verticalArrangement = Arrangement.spacedBy(10.dp),
+                            ) {
+                                IconSearch(JsColors.InkMuted)
+                                JsText(
+                                    text = "查找已看记录，或去 TMDB 记新片",
+                                    style = TextStyle(fontSize = 14.5.sp, fontWeight = FontWeight.Bold, color = JsColors.InkSecondary),
+                                )
+                                JsText(
+                                    text = "输入后实时过滤本地片库，按回车或点 TMDB 搜新片",
+                                    style = JsType.Micro.copy(textAlign = TextAlign.Center),
+                                )
+                            }
                         }
                     }
 
                     // Section 1: Instant Local Library Matches
-                    if (!state.rematchActive && qTrimmed.isNotEmpty() && localHits.isNotEmpty()) {
-                        val locCountLabel = if (localHits.size > 15) "15 / ${localHits.size}" else "${localHits.size}"
-                        Row(
-                            modifier = Modifier
-                                .fillMaxWidth()
-                                .padding(start = 18.dp, end = 18.dp, top = 16.dp, bottom = 8.dp),
-                            horizontalArrangement = Arrangement.SpaceBetween,
-                            verticalAlignment = Alignment.Bottom,
-                        ) {
-                            JsText(text = "片库中已看过", style = JsType.Label)
-                            JsText(text = locCountLabel, style = JsType.MonoMicro)
+                    if (showLocalSection) {
+                        item(key = "local_header", contentType = "section_header") {
+                            val locCountLabel = if (localHits.size > 15) "15 / ${localHits.size}" else "${localHits.size}"
+                            Row(
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .padding(start = 18.dp, end = 18.dp, top = 16.dp, bottom = 8.dp),
+                                horizontalArrangement = Arrangement.SpaceBetween,
+                                verticalAlignment = Alignment.Bottom,
+                            ) {
+                                JsText(text = "片库中已看过", style = JsType.Label)
+                                JsText(text = locCountLabel, style = JsType.MonoMicro)
+                            }
                         }
-                        localHits.take(15).forEach { m ->
+                        items(
+                            items = localDisplay,
+                            key = { "local_${entryKey(it.mediaType, it.tmdbId)}" },
+                            contentType = { "local_row" },
+                        ) { m ->
                             LocalSearchRow(
                                 movie = m,
                                 onClick = { vm.openDetail(m.mediaType, m.tmdbId) },
@@ -265,69 +293,80 @@ fun SearchScreen(
                     }
 
                     // Smart TMDB Trigger CTA
-                    if (qTrimmed.isNotEmpty() && !state.searching && state.searchResults.isEmpty()) {
-                        val searchedSame = state.searchCompleted && state.searchSubmittedQuery == qTrimmed
-                        Column(
-                            modifier = Modifier
-                                .fillMaxWidth()
-                                .padding(horizontal = 18.dp, vertical = 20.dp),
-                            verticalArrangement = Arrangement.spacedBy(12.dp),
-                            horizontalAlignment = Alignment.CenterHorizontally,
-                        ) {
-                            when {
-                                searchedSame -> {
-                                    JsText(text = "TMDB 未找到「$qTrimmed」", style = JsType.Sub.copy(textAlign = TextAlign.Center))
-                                    SolidConcreteButton(
-                                        text = "重新搜索",
-                                        onClick = vm::startTmdbSearch,
-                                        modifier = Modifier.fillMaxWidth(),
-                                    )
-                                }
-                                state.rematchActive -> {
-                                    SolidPrimaryButton(
-                                        text = "去 TMDB 搜索「$qTrimmed」",
-                                        onClick = vm::startTmdbSearch,
-                                        modifier = Modifier.fillMaxWidth(),
-                                    )
-                                }
-                                localHits.isEmpty() -> {
-                                    JsText(text = "本地片库未找到「$qTrimmed」", style = JsType.Sub.copy(textAlign = TextAlign.Center))
-                                    SolidPrimaryButton(
-                                        text = "去 TMDB 搜索「$qTrimmed」",
-                                        onClick = vm::startTmdbSearch,
-                                        modifier = Modifier.fillMaxWidth(),
-                                    )
-                                }
-                                else -> {
-                                    SolidConcreteButton(
-                                        text = "去 TMDB 搜更多「$qTrimmed」",
-                                        onClick = vm::startTmdbSearch,
-                                        modifier = Modifier.fillMaxWidth(),
-                                    )
+                    if (showTmdbCta) {
+                        item(key = "tmdb_cta", contentType = "tmdb_cta") {
+                            val searchedSame = state.searchCompleted && state.searchSubmittedQuery == qTrimmed
+                            Column(
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .padding(horizontal = 18.dp, vertical = 20.dp),
+                                verticalArrangement = Arrangement.spacedBy(12.dp),
+                                horizontalAlignment = Alignment.CenterHorizontally,
+                            ) {
+                                when {
+                                    searchedSame -> {
+                                        JsText(text = "TMDB 未找到「$qTrimmed」", style = JsType.Sub.copy(textAlign = TextAlign.Center))
+                                        SolidConcreteButton(
+                                            text = "重新搜索",
+                                            onClick = vm::startTmdbSearch,
+                                            modifier = Modifier.fillMaxWidth(),
+                                        )
+                                    }
+                                    state.rematchActive -> {
+                                        SolidPrimaryButton(
+                                            text = "去 TMDB 搜索「$qTrimmed」",
+                                            onClick = vm::startTmdbSearch,
+                                            modifier = Modifier.fillMaxWidth(),
+                                        )
+                                    }
+                                    localHits.isEmpty() -> {
+                                        JsText(text = "本地片库未找到「$qTrimmed」", style = JsType.Sub.copy(textAlign = TextAlign.Center))
+                                        SolidPrimaryButton(
+                                            text = "去 TMDB 搜索「$qTrimmed」",
+                                            onClick = vm::startTmdbSearch,
+                                            modifier = Modifier.fillMaxWidth(),
+                                        )
+                                    }
+                                    else -> {
+                                        SolidConcreteButton(
+                                            text = "去 TMDB 搜更多「$qTrimmed」",
+                                            onClick = vm::startTmdbSearch,
+                                            modifier = Modifier.fillMaxWidth(),
+                                        )
+                                    }
                                 }
                             }
                         }
                     }
 
                     // Section 2: Online TMDB Results
-                    if (state.searchResults.isNotEmpty()) {
-                        Row(
-                            modifier = Modifier
-                                .fillMaxWidth()
-                                .padding(start = 18.dp, end = 18.dp, top = 16.dp, bottom = 8.dp),
-                            horizontalArrangement = Arrangement.SpaceBetween,
-                            verticalAlignment = Alignment.Bottom,
-                        ) {
-                            JsText(text = "TMDB 搜索结果", style = JsType.Label)
-                            JsText(text = "${state.searchResults.size}", style = JsType.MonoMicro)
+                    if (showTmdbResults) {
+                        item(key = "tmdb_header", contentType = "section_header") {
+                            Row(
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .padding(start = 18.dp, end = 18.dp, top = 16.dp, bottom = 8.dp),
+                                horizontalArrangement = Arrangement.SpaceBetween,
+                                verticalAlignment = Alignment.Bottom,
+                            ) {
+                                JsText(text = "TMDB 搜索结果", style = JsType.Label)
+                                JsText(text = "${state.searchResults.size}", style = JsType.MonoMicro)
+                            }
                         }
 
-                        val limit = minOf(state.searchResults.size, 15)
-                        for (i in 0 until limit) {
+                        items(
+                            count = tmdbDisplayCount,
+                            key = { idx ->
+                                val item = state.searchResults[idx]
+                                val mt = if (item.mediaType == "tv") "tv" else "movie"
+                                "tmdb_${idx}_${mt}_${item.id}"
+                            },
+                            contentType = { "tmdb_row" },
+                        ) { i ->
                             val item = state.searchResults[i]
                             val mt = if (item.mediaType == "tv") "tv" else "movie"
                             val artReady = i >= 8 || state.searchArtDone.getOrElse(i) { true }
-                            val already = findMovieIdx(state.movies, mt, item.id) >= 0
+                            val already = entryKey(mt, item.id) in libraryKeys
                             TmdbResultRow(
                                 item = item,
                                 mediaType = mt,
@@ -339,9 +378,11 @@ fun SearchScreen(
                     }
                 }
 
-                ColumnFastScrubber(
-                    scrollState = scrollState,
+                LazyListFastScrubber(
+                    listState = listState,
+                    totalItems = totalLazyItems,
                     bottomInset = navBottom,
+                    tipLabelForRatio = { r -> "${(r * 100f + 0.5f).toInt()}%" },
                     onHapticLight = vm::hapticLight,
                 )
             }
@@ -354,7 +395,13 @@ private fun LocalSearchRow(
     movie: MovieEntry,
     onClick: () -> Unit,
 ) {
+    val key = remember(movie.mediaType, movie.tmdbId) { entryKey(movie.mediaType, movie.tmdbId) }
     val uri = remember(movie.localPosterUri, movie.posterPath) { posterDisplayUri(movie) }
+    val fallbackUri = remember(movie.localPosterUri, movie.posterPath) {
+        if (movie.localPosterUri.isNotEmpty() && movie.posterPath.isNotEmpty()) posterRemoteUrl(movie.posterPath) else null
+    }
+    val cacheKey = remember(key) { posterCacheKey(key, "search_local") }
+    val placeholderKey = remember(key) { posterCacheKey(key, "grid") }
     val dateIsNum = !movie.dateUnknown && movie.watchedDate.trim().isNotEmpty()
     val wdate = if (dateIsNum) movie.watchedDate else "未知日期"
     val extra = when {
@@ -388,7 +435,16 @@ private fun LocalSearchRow(
                 contentAlignment = Alignment.Center,
             ) {
                 if (uri.isNotEmpty()) {
-                    PosterImage(uri = uri, contentDescription = movie.title, modifier = Modifier.fillMaxSize())
+                    PosterImage(
+                        uri = uri,
+                        contentDescription = movie.title,
+                        targetWidthDp = 50.dp,
+                        targetHeightDp = 75.dp,
+                        cacheKey = cacheKey,
+                        placeholderCacheKey = placeholderKey,
+                        fallbackUri = fallbackUri,
+                        modifier = Modifier.fillMaxSize(),
+                    )
                 } else {
                     JsText(text = "无图", style = JsType.Micro)
                 }
@@ -456,6 +512,7 @@ private fun TmdbResultRow(
     val yr = extractYear(itemReleaseDate(item))
     val scoreStr = formatRating1dp(item.voteAverage)
     val p = item.posterPath.orEmpty()
+    val cacheKey = remember(mediaType, item.id) { posterCacheKey(entryKey(mediaType, item.id), "search_tmdb") }
     val interaction = remember { MutableInteractionSource() }
     val pressed = interaction.collectIsPressedAsState().value
 
@@ -485,6 +542,9 @@ private fun TmdbResultRow(
                     PosterImage(
                         uri = posterRemoteUrl(p),
                         contentDescription = title,
+                        targetWidthDp = 60.dp,
+                        targetHeightDp = 90.dp,
+                        cacheKey = cacheKey,
                         modifier = Modifier.fillMaxSize(),
                     )
                 } else if (!artReady) {
